@@ -1,0 +1,13 @@
+models:
+  - logistic_regression
+
+ssl_methods:
+  - name: supervised
+
+label_fractions:
+  - 0.5
+
+seeds:
+  - 42
+
+test_size: 0.2

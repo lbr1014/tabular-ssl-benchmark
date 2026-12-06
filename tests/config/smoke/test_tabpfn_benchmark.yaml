@@ -1,0 +1,23 @@
+models:
+  - logistic_regression
+  - random_forest
+  - tabpfn_v2
+
+ssl_methods:
+  - name: supervised
+
+  - name: self_training
+    params:
+      confidence_threshold: 0.95
+      max_iterations: 10
+
+  - name: label_spreading
+    requires_base_model: false
+
+label_fractions:
+  - 0.1
+
+seeds:
+  - 42
+
+test_size: 0.2

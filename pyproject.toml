@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+
+[project]
+name = "tabular-ssl-benchmark"
+version = "0.1.0"
+description = "Reproducible benchmark for semi-supervised learning on tabular data"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy",
+    "pandas",
+    "scikit-learn>=1.2",
+    "PyYAML",
+]
+
+[project.optional-dependencies]
+tabpfn = [
+    "tabpfn==2.0.9",
+]
+dev = [
+    "pytest",
+    "ruff",
+    "build",
+]
+
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+
+[project.scripts]
+tabular-ssl-benchmark = "benchmark.cli:main"
