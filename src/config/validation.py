@@ -51,7 +51,6 @@ def validate_benchmark_compatibility(
                 f"Invalid SSL method {method_config.name!r}: {exc}"
             ) from exc
 
-        # The current experiment runner always supplies a base model.
         if method_config.requires_base_model != method.requires_base_model:
             raise ValueError(
                 "Configured requires_base_model does not match "

@@ -10,6 +10,9 @@ ssl_methods:
       confidence_threshold: 0.95
       max_iterations: 10
 
+  - name: label_spreading
+    requires_base_model: false
+
 label_fractions:
   - 0.1
   - 0.5
