@@ -11,11 +11,14 @@ requires-python = ">=3.10"
 dependencies = [
     "numpy",
     "pandas",
-    "scikit-learn",
+    "scikit-learn>=1.2",
     "PyYAML",
 ]
 
 [project.optional-dependencies]
+tabpfn = [
+    "tabpfn==2.0.9",
+]
 dev = [
     "pytest",
     "ruff",

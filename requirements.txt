@@ -1,4 +1,1 @@
-pytest
-numpy
-pandas
-PyYAML
+-e .[dev]
