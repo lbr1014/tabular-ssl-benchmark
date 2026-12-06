@@ -107,6 +107,22 @@ def test_preprocessor_handles_unseen_categories():
     )
 
 
+def test_preprocessor_keeps_features_empty_in_labeled_rows():
+    """A small label budget can leave every training feature value missing."""
+    preprocessor = create_tabular_preprocessor(
+        numerical_features=("age",),
+        categorical_features=(),
+    )
+    labeled = pd.DataFrame({"age": [np.nan, np.nan]})
+    held_out = pd.DataFrame({"age": [50.0]})
+
+    np.testing.assert_array_equal(
+        fit_transform_tabular(preprocessor, labeled),
+        [[0.0], [0.0]],
+    )
+    assert transform_tabular(preprocessor, held_out).shape == (1, 1)
+
+
 def test_numeric_only_dataset_is_supported():
     """Datasets containing only numerical features should be supported."""
     X = pd.DataFrame(

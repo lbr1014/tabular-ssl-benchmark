@@ -1,6 +1,7 @@
 """Factory for benchmark semi-supervised learning methods."""
 
 from ssl_methods.base import SSLMethod
+from ssl_methods.label_spreading import LabelSpreadingMethod
 from ssl_methods.supervised import SupervisedMethod
 from ssl_methods.self_training import SelfTrainingMethod
 
@@ -31,5 +32,8 @@ def create_ssl_method(name: str, **params: object) -> SSLMethod:
 
     if name == "self_training":
         return SelfTrainingMethod(**params)
+
+    if name == "label_spreading":
+        return LabelSpreadingMethod(**params)
 
     raise ValueError(f"Unknown SSL method: {name!r}")

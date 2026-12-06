@@ -261,6 +261,16 @@ def test_split_preserves_class_balance(balanced_target):
     assert train_positive_rate == pytest.approx(0.5)
     assert test_positive_rate == pytest.approx(0.5)
     assert labeled_positive_rate == pytest.approx(0.5)
+
+def test_small_label_budget_rejects_missing_minority_class():
+    """An imbalanced stratified split can still omit the minority class."""
+    with pytest.raises(ValueError, match="must contain every class"):
+        create_ssl_split(
+            y=np.array([0] * 90 + [1] * 10),
+            label_fraction=0.025,
+            test_size=0.2,
+            seed=42,
+        )
     
 def test_different_seeds_produce_different_splits(balanced_target):
     """Different root seeds should produce different dataset splits."""

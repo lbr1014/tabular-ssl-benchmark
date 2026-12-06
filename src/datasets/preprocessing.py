@@ -39,7 +39,7 @@ def create_tabular_preprocessor(
             steps=[
                 (
                     "imputer",
-                    SimpleImputer(strategy="median"),
+                    SimpleImputer(strategy="median", keep_empty_features=True),
                 ),
                 (
                     "scaler",
@@ -61,7 +61,7 @@ def create_tabular_preprocessor(
             steps=[
                 (
                     "imputer",
-                    SimpleImputer(strategy="most_frequent"),
+                    SimpleImputer(strategy="most_frequent", keep_empty_features=True),
                 ),
                 (
                     "encoder",

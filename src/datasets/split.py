@@ -79,16 +79,33 @@ def create_ssl_split(
         stratify=y,
     )
 
+    classes = np.unique(y)
+    if not all(
+        np.array_equal(np.unique(y[partition]), classes)
+        for partition in (train_indices, test_indices)
+    ):
+        raise ValueError("Both training and test partitions must contain every class.")
+
     if label_fraction == 1.0:
         labeled_indices = train_indices.copy()
         unlabeled_indices = np.array([], dtype=int)
     else:
-        labeled_indices, unlabeled_indices = train_test_split(
-            train_indices,
-            train_size=label_fraction,
-            random_state=labeled_seed,
-            stratify=y[train_indices],
-        )
+        try:
+            labeled_indices, unlabeled_indices = train_test_split(
+                train_indices,
+                train_size=label_fraction,
+                random_state=labeled_seed,
+                stratify=y[train_indices],
+            )
+        except ValueError as exc:
+            raise ValueError(
+                f"Cannot stratify the labeled split at label_fraction={label_fraction}: {exc}"
+            ) from exc
+
+        if not np.array_equal(np.unique(y[labeled_indices]), classes):
+            raise ValueError(
+                f"The labeled split at label_fraction={label_fraction} must contain every class."
+            )
 
     return DatasetSplit(
         train_indices=train_indices,

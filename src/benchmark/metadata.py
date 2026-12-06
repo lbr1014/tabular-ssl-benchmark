@@ -3,8 +3,11 @@ This module provides functionality to capture and serialize metadata describing 
 benchmark execution, including the creation timestamp, Python version, platform information, 
 Git commit SHA, and the number of experiments executed."""
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
+from importlib.metadata import distributions
+from pathlib import Path
+import os
 import platform
 import subprocess
 from typing import Any
@@ -19,6 +22,9 @@ class BenchmarkRunMetadata:
     platform: str
     git_commit: str | None
     n_experiments: int
+    package_versions: dict[str, str] = field(default_factory=dict)
+    git_dirty: bool | None = None
+    thread_environment: dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         """Convert benchmark run metadata to a serializable dictionary.
@@ -51,6 +57,17 @@ def create_run_metadata(
         platform=platform.platform(),
         git_commit=_get_git_commit(),
         n_experiments=n_experiments,
+        package_versions=dict(sorted(
+            (distribution.metadata["Name"], distribution.version)
+            for distribution in distributions()
+            if distribution.metadata["Name"]
+        )),
+        git_dirty=_get_git_dirty(),
+        thread_environment={
+            name: os.environ[name]
+            for name in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")
+            if name in os.environ
+        },
     )
     
 def _get_git_commit() -> str | None:
@@ -59,13 +76,27 @@ def _get_git_commit() -> str | None:
     Returns:
         str | None: Current Git commit SHA or None if unavailable.
     """
+    return _run_git("rev-parse", "HEAD")
+
+
+def _get_git_dirty() -> bool | None:
+    """Report uncommitted changes in the benchmark source checkout."""
+    status = _run_git(
+        "status", "--porcelain", "--untracked-files=normal",
+    )
+    return None if status is None else bool(status)
+
+
+def _run_git(*args: str) -> str | None:
+    """Read Git metadata from the source checkout when available."""
+    source_root = Path(__file__).resolve().parents[2]
+    if not (source_root / ".git").exists():
+        return None
+
     try:
         result = subprocess.run(
-            [
-                "git",
-                "rev-parse",
-                "HEAD",
-            ],
+            ["git", "--no-optional-locks", *args],
+            cwd=source_root,
             capture_output=True,
             text=True,
             check=True,
