@@ -18,7 +18,7 @@ The benchmark emphasizes:
 
 ## Current status
 
-The benchmark supports supervised reference experiments and confidence-based Self-Training with Logistic Regression and Random Forest. This infrastructure includes:
+The benchmark supports supervised reference experiments and confidence-based Self-Training with Logistic Regression, Random Forest and optional TabPFN v2. Label Spreading is available as a standalone classical SSL method. This infrastructure includes:
 
 - YAML-based experiment configuration.
 - OpenML dataset loading.
@@ -61,8 +61,7 @@ For standalone experiments, `model_name` is `None` internally and the
 experiment identifier contains `__model-standalone__`. The strategy name
 identifies the algorithm.
 
-Standalone execution is currently covered using a test-only strategy.
-No standalone algorithm is available through the CLI yet.
+Label Spreading builds its graph from the labeled and unlabeled training rows. It predicts held-out rows using the fitted graph. Queries without class evidence receive uniform class probabilities.
 
 ## Repository structure
 
@@ -116,7 +115,7 @@ Benchmark execution is controlled through separate YAML files for dataset
 selection and experiment configuration.
 
 1) **Dataset configuration**: each enabled dataset is loaded from OpenML using its numeric dataset
-identifier.
+identifier. The configured name is the local experiment name, including when it differs from the OpenML name.
 
 2) **Benchmark configuration**: the benchmark matrix is generated from the configured datasets, learning strategies, applicable base classifiers, label fractions, and random seeds. Each strategy declares `requires_base_model`, which must match its implementation. The variable ```test_size``` controls the fraction of the dataset reserved exclusively for final evaluation.
 
@@ -138,23 +137,56 @@ The command loads and validates the configuration, executes the complete experim
 Each persisted benchmark run generates the following artifacts in ```results/my-run/```:
 
 - ```config.json```: contains the validated effective configuration used by the benchmark.
-- ```metadata.json```: records run-level provenance information such as creation time (UTC), Python version, execution platform, Git commit and number of experiments.
+- ```metadata.json```: records the UTC creation time, Python and installed package versions, execution platform, configured thread limits, Git commit, working-tree status and number of experiments.
 - ```results.jsonl```: stores one serialized record per experiment.
 - ```results.csv```: provides the same experiment results in tabular form for subsequent statistical analysis.
 
 Results preserve the learning strategy name and its effective parameters. For standalone experiments, `model_name` is stored as `null` in JSONL and as an empty cell in CSV. Their identifiers contain `__model-standalone__`. Supervised and standalone results share the same output columns.
 
+Each result includes the fitted classifier parameters, the OpenML dataset ID and version, its source checksum when supplied by OpenML, and SHA-256 fingerprints of the ordered labeled, unlabeled, and test row indices.
+
 ## Reproducibility
 
 The benchmark is designed around deterministic and traceable experiment execution.
 
-- Random seeds are propagated through dataset splitting and model creation. For a fixed dataset, configuration and seed, experiments use the same train/test and labeled/unlabeled partitions.
+- Random seeds are propagated through dataset splitting and model creation. Within a dataset, test size, and seed, compare methods at the same label fraction. Their ordered partition fingerprints must match. Labeled subsets at different fractions are independently stratified and may not be nested.
 
-- Each persisted run stores both the effective benchmark configuration and execution metadata, including the Git commit associated with the run. This allows experimental results to be traced back to the configuration and source-code state that produced them.
+- Fractions and test sizes must leave every class represented in the labeled training and test partitions. Datasets or budgets that fail this requirement stop with the dataset, fraction and seed in the error message.
 
-- The held-out test set is never used for model training.
+- All methods use the same preprocessing fitted on labeled training rows. Unlabeled and test rows are transformed using that fitted preprocessor. Test rows never enter the training graph or pseudo-label pool.
 
-- Execution timestamps are stored in UTC using timezone-aware ISO 8601 representations.
+- Fit time covers the learning strategy, including pseudo-labeling where applicable. Predict time covers one probability inference call and conversion to class labels by maximum probability. Model construction, preprocessing and scoring are outside these timings.
+
+- Use a clean checkout, the saved package versions, the same checkpoint and a separate output directory for each rerun. Set the same thread limits and use the same hardware for performance comparisons. Compare metrics and partition fingerprints across repetitions, since wall-clock times vary.
+
+### TabPFN comparison
+
+Install the optional dependency in the environment used for the entire comparison:
+
+```bash
+python -m pip install -e ".[tabpfn]"
+```
+
+Set `TABPFN_V2_CHECKPOINT` to an absolute path to the official [`tabpfn-v2-classifier.ckpt`](https://huggingface.co/Prior-Labs/TabPFN-v2-clf/blob/main/tabpfn-v2-classifier.ckpt).
+The benchmark uses this local file and records its SHA-256 in `model_params`. This configuration uses CPU inference with four estimators and the same input preprocessing as the classical models.
+
+```bash
+tabular-ssl-benchmark \
+    --datasets-config tests/config/smoke/test_datasets.yaml \
+    --benchmark-config tests/config/smoke/test_tabpfn_benchmark.yaml \
+    --output-dir results/smoke-tabpfn
+```
+
+This Iris run checks that all seven configurations execute on the same
+split. For the full set of label fractions and seeds, add `tabpfn_v2` to
+the models in a copy of `configs/benchmark.yaml`.
+
+For an experimental comparison, predefine the datasets, label
+budgets, seeds and hyperparameters before scoring, then compute paired
+differences within each dataset, budget and seed. Compare each base
+classifier's Self-Training result with its supervised reference to
+measure the contribution of the unlabeled data. Use the same pairs to
+compare classical SSL with TabPFN-based SSL.
 
 ## Development setup
 
