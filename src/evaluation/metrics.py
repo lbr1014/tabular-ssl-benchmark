@@ -124,6 +124,11 @@ def compute_probabilistic_metrics(
         classes=class_labels,
     )
 
+    # scikit-learn scores probability columns in sorted class order.
+    class_order = np.argsort(class_labels)
+    class_labels = class_labels[class_order]
+    probabilities = probabilities[:, class_order]
+
     metrics = {
         "log_loss": float(
             log_loss(

@@ -4,7 +4,10 @@ learning-strategy execution, prediction, and evaluation for benchmark
 experiments.
 """
 
+import hashlib
 from time import perf_counter
+
+import numpy as np
 
 from benchmark.experiment import (
     ExperimentConfig,
@@ -68,12 +71,18 @@ def run_experiment(
             f"SSL method {ssl_method.name!r} does not accept a base model."
         )
 
-    split = create_ssl_split(
+    try:
+        split = create_ssl_split(
             dataset.y,
             label_fraction=label_fraction,
             test_size=test_size,
             seed=seed,
         )
+    except ValueError as exc:
+        raise ValueError(
+            f"Cannot split dataset {dataset.name!r} with seed={seed}, "
+            f"label_fraction={label_fraction}, test_size={test_size}: {exc}"
+        ) from exc
 
     x_labeled = dataset.X.iloc[
         split.labeled_indices
@@ -131,13 +140,12 @@ def run_experiment(
 
     predict_start = perf_counter()
 
-    predictions = fitted_model.predict(
-        x_test_transformed
+    probabilities = np.asarray(
+        fitted_model.predict_proba(x_test_transformed),
+        dtype=np.float64,
     )
-
-    probabilities = fitted_model.predict_proba(
-        x_test_transformed
-    )
+    classes = fitted_model.classes_
+    predictions = classes[probabilities.argmax(axis=1)]
 
     predict_time = (
         perf_counter() - predict_start
@@ -158,7 +166,7 @@ def run_experiment(
         compute_probabilistic_metrics(
             y_test_array,
             probabilities,
-            fitted_model.classes_,
+            classes,
         )
     )
 
@@ -166,7 +174,7 @@ def run_experiment(
         compute_calibration_metrics(
             y_test_array,
             probabilities,
-            fitted_model.classes_,
+            classes,
         )
     )
 
@@ -193,6 +201,16 @@ def run_experiment(
             "dataset_source": dataset.source,
             "dataset_source_id": dataset.source_id,
             "dataset_source_version": dataset.source_version,
+            "dataset_checksum": dataset.metadata.get("openml_details", {}).get("md5_checksum"),
+            "split_sha256": {
+                name: hashlib.sha256(indices.astype("<i8").tobytes()).hexdigest()
+                for name, indices in (
+                    ("labeled", split.labeled_indices),
+                    ("unlabeled", split.unlabeled_indices),
+                    ("test", split.test_indices),
+                )
+            },
+            "model_params": fitted_model.get_params(),
         },
     )
 

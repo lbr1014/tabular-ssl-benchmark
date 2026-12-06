@@ -195,3 +195,17 @@ def test_log_loss_penalizes_overconfident_wrong_predictions():
         overconfident["log_loss"]
         > moderate["log_loss"]
     )
+    
+def test_probabilistic_metrics_follow_classifier_class_order():
+    """Reordering class columns together must preserve both metrics."""
+    truth = np.array(["a", "b", "c"])
+    probabilities = np.full((3, 3), 0.1)
+    np.fill_diagonal(probabilities, 0.8)
+    order = [2, 0, 1]
+
+    expected = compute_probabilistic_metrics(truth, probabilities, truth)
+    actual = compute_probabilistic_metrics(
+        truth, probabilities[:, order], truth[order],
+    )
+
+    assert actual == expected

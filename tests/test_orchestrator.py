@@ -29,7 +29,7 @@ def test_load_enabled_datasets_skips_disabled_datasets(
 
     configs = (
         DatasetConfig(
-            name=mixed_dataset.name,
+            name="local_alias",
             openml_id=61,
             enabled=True,
         ),
@@ -43,9 +43,9 @@ def test_load_enabled_datasets_skips_disabled_datasets(
     loaded = _load_enabled_datasets(configs)
 
     assert requested_ids == [61]
-    assert set(loaded) == {
-        mixed_dataset.name,
-    }
+    assert set(loaded) == {"local_alias"}
+    assert loaded["local_alias"].name == "local_alias"
+    assert loaded["local_alias"].X is mixed_dataset.X
 
 def test_run_benchmark_executes_complete_matrix(
     monkeypatch,
@@ -191,7 +191,10 @@ def test_run_benchmark_is_reproducible(
 
     benchmark = BenchmarkConfig(
         models=("random_forest",),
-        ssl_methods=(SSLMethodConfig(name="supervised"),),
+        ssl_methods=(
+            SSLMethodConfig(name="supervised"),
+            SSLMethodConfig(name="label_spreading", requires_base_model=False),
+        ),
         label_fractions=(0.5,),
         seeds=(42,),
         test_size=0.2,
@@ -207,7 +210,8 @@ def test_run_benchmark_is_reproducible(
         benchmark=benchmark,
     )
 
-    assert len(first) == len(second)
+    assert len(first) == len(second) == 2
+    assert first[0].metadata["split_sha256"] == first[1].metadata["split_sha256"]
 
     for first_result, second_result in zip(
         first,
@@ -216,6 +220,7 @@ def test_run_benchmark_is_reproducible(
     ):
         assert first_result.config == second_result.config
         assert first_result.metrics == second_result.metrics
+        assert first_result.metadata == second_result.metadata
 
 def test_run_and_save_benchmark_persists_complete_run(
     monkeypatch,

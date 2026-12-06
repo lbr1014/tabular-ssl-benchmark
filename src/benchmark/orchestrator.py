@@ -3,6 +3,7 @@ This module coordinates dataset loading, experiment matrix generation,
 and benchmark execution while keeping those responsibilities separated
 from individual experiment execution.
 """
+from dataclasses import replace
 from pathlib import Path
 from benchmark.experiment import ExperimentResult
 from benchmark.runner import run_benchmark_matrix
@@ -39,7 +40,7 @@ def _load_enabled_datasets(
             config.openml_id,
         )
 
-        loaded_datasets[config.name] = dataset
+        loaded_datasets[config.name] = replace(dataset, name=config.name)
 
     return loaded_datasets
 

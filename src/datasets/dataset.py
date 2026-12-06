@@ -35,6 +35,12 @@ class TabularDataset:
                 "X and y must contain the same number of samples."
             )
 
+        if not self.X.index.equals(self.y.index):
+            raise ValueError("X and y must have matching row indices.")
+
+        if self.y.isna().any():
+            raise ValueError("y must not contain missing labels.")
+
         if self.y.nunique(dropna=True) < 2:
             raise ValueError(
                 "y must contain at least two classes."

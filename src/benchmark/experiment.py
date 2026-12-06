@@ -20,6 +20,12 @@ def _ssl_params_digest(
         serialized.encode("utf-8")
     ).hexdigest()[:8]
 
+
+def _format_fraction(value: float) -> str:
+    """Preserve distinct configured fractions in experiment identifiers."""
+    return repr(float(value)).removesuffix(".0")
+
+
 @dataclass(frozen=True)
 class ExperimentConfig:
     """Configuration for a single benchmark experiment."""
@@ -69,8 +75,8 @@ class ExperimentConfig:
             f"{self.dataset_name}"
             f"__model-{model_identifier}"
             f"__ssl-{ssl_identifier}"
-            f"__lf-{self.label_fraction:g}"
-            f"__test-{self.test_size:g}"
+            f"__lf-{_format_fraction(self.label_fraction)}"
+            f"__test-{_format_fraction(self.test_size)}"
             f"__seed-{self.seed}"
         )
 

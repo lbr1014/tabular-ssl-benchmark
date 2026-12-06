@@ -20,6 +20,7 @@ def test_create_run_metadata_contains_execution_information():
     assert metadata.python_version
     assert metadata.platform
     assert metadata.created_at
+    assert "scikit-learn" in metadata.package_versions
     
 def test_create_run_metadata_uses_utc_timestamp():
     """Run metadata timestamps should be timezone-aware UTC values."""
@@ -34,12 +35,17 @@ def test_create_run_metadata_uses_utc_timestamp():
     assert timestamp.tzinfo is not None
     assert timestamp.utcoffset() == timedelta(0)
     
-def test_get_git_commit_returns_commit_hash(monkeypatch):
+def test_get_git_commit_returns_commit_hash(monkeypatch, tmp_path):
     """Git commit detection should return the current commit SHA.
     
     Args:
         monkeypatch: pytest fixture for modifying behavior during tests.
+        tmp_path: Temporary directory used as the source checkout.
     """
+    (tmp_path / ".git").mkdir()
+    source_file = tmp_path / "src" / "benchmark" / "metadata.py"
+    monkeypatch.setattr("benchmark.metadata.__file__", str(source_file))
+
     completed_process = subprocess.CompletedProcess(
         args=["git", "rev-parse", "HEAD"],
         returncode=0,
@@ -95,8 +101,9 @@ def test_run_metadata_to_dict_returns_serializable_fields():
         "platform": "test-platform",
         "git_commit": "abc123",
         "n_experiments": 10,
+        "package_versions": {},
+        "git_dirty": None,
+        "thread_environment": {},
     }
     
     json.dumps(record)
-    
-    
