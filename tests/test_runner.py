@@ -91,9 +91,14 @@ def test_supervised_runner_computes_all_metrics(
         "mcc",
         "log_loss",
         "roc_auc",
+        "auprc",
         "brier_score",
         "ece",
     }
+    assert result.metadata["execution_device"] == "cpu"
+    assert result.metadata["peak_ram_bytes"] > 0
+    assert result.metadata["peak_gpu_bytes"] is None
+    assert result.metadata["ssl_coverage"] is None
 
 def test_supervised_runner_records_partition_sizes(
     mixed_dataset,

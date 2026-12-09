@@ -23,6 +23,11 @@ class BenchmarkClassifier(ABC):
     """
 
     @property
+    def execution_device(self) -> str:
+        """Return the device used during fit and inference."""
+        return "cpu"
+
+    @property
     @abstractmethod
     def name(self) -> str:
         """Return the stable identifier of the classifier."""

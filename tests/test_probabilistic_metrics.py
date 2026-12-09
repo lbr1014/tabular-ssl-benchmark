@@ -26,6 +26,7 @@ def test_perfect_binary_probabilities_produce_perfect_auc():
     )
 
     assert metrics["roc_auc"] == pytest.approx(1.0)
+    assert metrics["auprc"] == pytest.approx(1.0)
     assert metrics["log_loss"] >= 0.0
 
 def test_probabilistic_metrics_return_expected_keys():
@@ -44,6 +45,7 @@ def test_probabilistic_metrics_return_expected_keys():
     assert set(metrics) == {
         "log_loss",
         "roc_auc",
+        "auprc",
     }
 
 
@@ -87,6 +89,7 @@ def test_probabilistic_metrics_support_multiclass():
     )
 
     assert 0.0 <= metrics["roc_auc"] <= 1.0
+    assert metrics["auprc"] == pytest.approx(1.0)
     assert metrics["log_loss"] >= 0.0
 
 

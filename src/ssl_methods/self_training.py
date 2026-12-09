@@ -92,6 +92,15 @@ class SelfTrainingMethod(SSLMethod):
         BenchmarkClassifier: The fitted classifier instance.
     """
 
+        fitted, _ = self.fit_with_coverage(
+            model=model, x_labeled=x_labeled, y_labeled=y_labeled, x_unlabeled=x_unlabeled,
+        )
+        return fitted
+
+    def fit_with_coverage(
+        self, *, model: BenchmarkClassifier, x_labeled: FeatureMatrix,
+        y_labeled: TargetArray, x_unlabeled: FeatureMatrix,
+    ) -> tuple[BenchmarkClassifier, int]:
         current_x = np.asarray(x_labeled).copy()
         current_y = np.asarray(y_labeled).copy()
         remaining_x = np.asarray(x_unlabeled).copy()
@@ -126,4 +135,4 @@ class SelfTrainingMethod(SSLMethod):
 
             model.fit(current_x, current_y)
 
-        return model
+        return model, len(x_unlabeled) - len(remaining_x)

@@ -207,6 +207,7 @@ def test_evaluation_metrics_can_be_combined():
         "mcc",
         "log_loss",
         "roc_auc",
+        "auprc",
         "brier_score",
         "ece",
     }

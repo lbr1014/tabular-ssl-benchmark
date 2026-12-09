@@ -8,6 +8,7 @@ from collections.abc import Sequence
 import numpy as np
 from sklearn.metrics import (
     accuracy_score,
+    average_precision_score,
     balanced_accuracy_score,
     f1_score,
     log_loss,
@@ -113,6 +114,7 @@ def compute_probabilistic_metrics(
         dict[str, float]: Dictionary containing the computed metrics.
             - "log_loss": Logarithmic loss.
             - "roc_auc": Area under the receiver operating characteristic curve.    
+            - "auprc": Average precision (macro one-vs-rest for multiclass).
     """
     true = np.asarray(y_true)
     probabilities = np.asarray(y_proba)
@@ -140,6 +142,9 @@ def compute_probabilistic_metrics(
     }
 
     if len(class_labels) == 2:
+        metrics["auprc"] = float(
+            average_precision_score(true == class_labels[1], probabilities[:, 1])
+        )
         metrics["roc_auc"] = float(
             roc_auc_score(
                 true,
@@ -148,6 +153,11 @@ def compute_probabilistic_metrics(
             )
         )
     else:
+        metrics["auprc"] = float(
+            average_precision_score(
+                true[:, None] == class_labels, probabilities, average="macro"
+            )
+        )
         metrics["roc_auc"] = float(
             roc_auc_score(
                 true,

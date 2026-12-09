@@ -220,7 +220,14 @@ def test_run_benchmark_is_reproducible(
     ):
         assert first_result.config == second_result.config
         assert first_result.metrics == second_result.metrics
-        assert first_result.metadata == second_result.metadata
+        resource_fields = {"peak_ram_bytes", "peak_gpu_bytes"}
+        assert {
+            key: value for key, value in first_result.metadata.items()
+            if key not in resource_fields
+        } == {
+            key: value for key, value in second_result.metadata.items()
+            if key not in resource_fields
+        }
 
 def test_run_and_save_benchmark_persists_complete_run(
     monkeypatch,

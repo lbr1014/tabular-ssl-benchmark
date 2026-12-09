@@ -35,6 +35,15 @@ class SSLMethod(ABC):
         """Return whether the SSL strategy requires a base classifier."""
         raise NotImplementedError
 
+    def fit_with_coverage(
+        self, *, model: BenchmarkClassifier | None, x_labeled: FeatureMatrix,
+        y_labeled: TargetArray, x_unlabeled: FeatureMatrix,
+    ) -> tuple[BenchmarkClassifier, int | None]:
+        """Return the fitted classifier and the count of unlabeled rows assigned labels."""
+        return self.fit(
+            model=model, x_labeled=x_labeled, y_labeled=y_labeled, x_unlabeled=x_unlabeled,
+        ), None
+
     @abstractmethod
     def fit(
         self,

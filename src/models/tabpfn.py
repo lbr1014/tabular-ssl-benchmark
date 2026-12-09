@@ -24,6 +24,10 @@ class TabPFNBenchmarkClassifier(SklearnClassifier):
         probabilities = super().predict_proba(X).astype(np.float64)
         return probabilities / probabilities.sum(axis=1, keepdims=True)
 
+    @property
+    def execution_device(self) -> str:
+        return str(self._estimator.get_params()["device"])
+
     def get_params(self) -> dict[str, object]:
         params = super().get_params()
         params["model_path"] = Path(params["model_path"]).name
@@ -32,7 +36,7 @@ class TabPFNBenchmarkClassifier(SklearnClassifier):
 
 
 def create_tabpfn_v2(seed: int) -> TabPFNBenchmarkClassifier:
-    """Create the local CPU TabPFN v2 classifier with explicit weights."""
+    """Create the local TabPFN v2 classifier with explicit weights."""
     validate_seed(seed)
 
     try:
@@ -54,9 +58,22 @@ def create_tabpfn_v2(seed: int) -> TabPFNBenchmarkClassifier:
         for chunk in iter(lambda: file.read(1024 * 1024), b""):
             digest.update(chunk)
 
+    device = os.environ.get("TABPFN_V2_DEVICE", "cpu")
+    if device != "cpu" and device != "cuda" and not (
+        device.startswith("cuda:") and device[5:].isascii() and device[5:].isdecimal()
+    ):
+        raise ValueError("TABPFN_V2_DEVICE must be cpu, cuda, or cuda:<index>.")
+    if device.startswith("cuda"):
+        from torch import cuda
+
+        index = int(device[5:]) if ":" in device else 0
+        if index >= cuda.device_count():
+            raise ValueError(f"TABPFN_V2_DEVICE is unavailable: {device}")
+        device = f"cuda:{index}"
+
     estimator = TabPFNClassifier(
         model_path=checkpoint,
-        device="cpu",
+        device=device,
         n_estimators=4,
         n_jobs=1,
         random_state=derive_seed(seed, SeedStream.MODEL),

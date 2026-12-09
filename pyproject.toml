@@ -12,6 +12,7 @@ dependencies = [
     "numpy",
     "pandas",
     "matplotlib>=3.6",
+    "psutil>=5.9",
     "scikit-learn>=1.2",
     "PyYAML",
 ]

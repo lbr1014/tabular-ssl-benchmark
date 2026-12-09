@@ -187,13 +187,15 @@ def test_self_training_uses_classifier_classes_for_pseudo_labels():
         max_iterations=1,
     )
 
-    method.fit(
+    fitted_model, covered = method.fit_with_coverage(
         model=model,
         x_labeled=np.array([[0.0], [1.0]]),
         y_labeled=np.array(["negative", "positive"]),
         x_unlabeled=np.array([[2.0], [3.0]]),
     )
 
+    assert fitted_model is model
+    assert covered == 2
     _, final_y = model.fit_calls[-1]
 
     assert final_y.tolist() == [
