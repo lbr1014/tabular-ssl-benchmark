@@ -60,7 +60,31 @@ After the benchmark completes, the directory contains the configuration and run 
 python scripts/analyse_results.py results/my-run
 ```
 
-The analysis writes `comparison.csv` with the mean macro F1 rank across datasets and plots for ranking, runtime, and paired Self-Training gains where available. Runs with multiple label fractions also produce a label-efficiency curve.
+### Evaluation
+
+- **Predictive performance and calibration.** `comparison.csv` includes the mean
+  macro F1 rank, macro F1, AUPRC (average precision), ROC-AUC, Brier, ECE and NLL.
+  AUPRC and ROC-AUC use macro one-vs-rest for multiclass tasks. Means are
+  computed across seeds within each dataset, then across equally weighted datasets.
+- **SSL gain and coverage.** ΔSSL is the paired change in macro F1. Self-Training
+  uses the same supervised classifier as its reference. Label Spreading uses the
+  best supervised score on the same split. Coverage is the share of unlabeled
+  training rows accepted as pseudo-labels or reached by label propagation.
+  Coverage is undefined for supervised runs and fully labeled training splits.
+  Runs with multiple label fractions also produce a curve and
+  `learning_curve_auc.csv`. AULC is the trapezoidal area under the macro F1 curve
+  divided by the span of the tested label fractions.
+- **Efficiency.** The report includes fit and prediction time, sampled peak
+  process RAM (RSS), and peak memory allocated by PyTorch on CUDA. TabPFN uses
+  CPU by default. Set `TABPFN_V2_DEVICE` to `cuda:0` to evaluate it on a
+  compatible GPU. GPU memory is blank for CPU runs.
+- **Meta-analysis.** The comparison figure combines ranking, runtime, and
+  paired gains. `dataset_comparison.csv` identifies where each strategy wins
+  or ties, shows the gap to the best score, and includes the training size and,
+  when available, the number of classes and minority-class share.
+
+Existing runs retain their recorded metrics. AUPRC, coverage, and memory require
+a new benchmark run if the original run did not record them.
 
 ## Testing
 
