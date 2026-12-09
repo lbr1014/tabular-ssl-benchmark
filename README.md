@@ -121,6 +121,54 @@ identifier. The configured name is the local experiment name, including when it 
 
 ## Running the benchmark
 
+The version 1 catalogue contains seven OpenML datasets: Iris, Breast Cancer
+Wisconsin, Diabetes, German Credit, Tic-Tac-Toe, Blood Transfusion, and Vehicle.
+With a 20% test split, each training pool fits within TabPFN v2's default
+1,000-row CPU limit even after adding pseudo-labels.
+The full configuration runs seven model/strategy combinations
+at five label fractions and five seeds, for **1,225 experiments**.
+
+On Windows PowerShell, install the TabPFN extra and set the path to your local
+v2 classifier checkpoint. Run these commands from the repository root with
+the virtual environment created during installation:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[tabpfn]"
+$env:TABPFN_V2_CHECKPOINT = (Resolve-Path '.venv/tabpfn-v2-classifier.ckpt' -ErrorAction Stop).Path
+$env:SCIKIT_LEARN_DATA = Join-Path (Get-Location) 'data/cache'
+$env:OMP_NUM_THREADS = '1'
+$env:MKL_NUM_THREADS = '1'
+$env:OPENBLAS_NUM_THREADS = '1'
+```
+
+Adjust the checkpoint path if you stored it elsewhere. For a first run, the
+49-experiment pilot covers one fraction and seed across all seven datasets:
+
+```powershell
+.\.venv\Scripts\tabular-ssl-benchmark.exe --datasets-config configs/datasets.yaml --benchmark-config tests/config/smoke/test_tabpfn_benchmark.yaml --output-dir results/v1-pilot
+if ($LASTEXITCODE -eq 0) { .\.venv\Scripts\python.exe scripts/analyse_results.py results/v1-pilot }
+```
+
+Once the pilot is verified, use the full configuration and a separate output
+directory:
+
+```powershell
+.\.venv\Scripts\tabular-ssl-benchmark.exe --datasets-config configs/datasets.yaml --benchmark-config configs/benchmark.yaml --output-dir results/v1
+if ($LASTEXITCODE -eq 0) { .\.venv\Scripts\python.exe scripts/analyse_results.py results/v1 }
+```
+
+TabPFN runs on CPU in this configuration and can dominate runtime, especially
+when Self-Training refits it on progressively larger labeled sets. The CLI writes
+the run artifacts after the matrix completes.
+
+The analysis checks coverage against the saved configuration, experiment
+uniqueness, and matching split fingerprints. It writes `summary.csv` with
+mean and sample standard deviation across seeds and `paired_deltas.csv` with
+Self-Training minus supervised differences for each classifier on each split.
+Positive differences indicate improvement for accuracy, balanced accuracy,
+macro F1 and ROC AUC. Negative differences indicate improvement for log loss,
+Brier score and ECE. Timing differences are reported in seconds.
+
 A benchmark run can be executed using this command:
 
 ```bash
@@ -178,8 +226,7 @@ tabular-ssl-benchmark \
 ```
 
 This Iris run checks that all seven configurations execute on the same
-split. For the full set of label fractions and seeds, add `tabpfn_v2` to
-the models in a copy of `configs/benchmark.yaml`.
+split. The full matrix uses `configs/benchmark.yaml`.
 
 For an experimental comparison, predefine the datasets, label
 budgets, seeds and hyperparameters before scoring, then compute paired
