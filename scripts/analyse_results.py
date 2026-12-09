@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -31,6 +32,21 @@ METRICS = [
 ]
 F1_RANK_DECIMALS = 10
 TIE_TOLERANCE = 1e-10
+REPORT_METRICS = {
+    "f1_macro": "mean_f1_macro",
+    "auprc": "mean_auprc",
+    "roc_auc": "mean_roc_auc",
+    "balanced_accuracy": "mean_balanced_accuracy",
+    "brier_score": "mean_brier_score",
+    "ece": "mean_ece",
+    "log_loss": "mean_nll",
+    "ssl_coverage": "mean_ssl_coverage",
+    "fit_time": "mean_fit_time_s",
+    "predict_time": "mean_predict_time_s",
+    "total_time_s": "mean_total_time_s",
+    "peak_ram_bytes": "mean_peak_ram_bytes",
+    "peak_gpu_bytes": "mean_peak_gpu_bytes",
+}
 
 
 def load_run(run_dir: Path) -> pd.DataFrame:
@@ -40,7 +56,9 @@ def load_run(run_dir: Path) -> pd.DataFrame:
         tuple(DatasetConfig(**dataset) for dataset in config["datasets"]),
         BenchmarkConfig(
             models=tuple(benchmark["models"]),
-            ssl_methods=tuple(SSLMethodConfig(**method) for method in benchmark["ssl_methods"]),
+            ssl_methods=tuple(
+                SSLMethodConfig(**method) for method in benchmark["ssl_methods"]
+            ),
             label_fractions=tuple(benchmark["label_fractions"]),
             seeds=tuple(benchmark["seeds"]),
             test_size=benchmark["test_size"],
@@ -89,11 +107,14 @@ def load_run(run_dir: Path) -> pd.DataFrame:
             raise ValueError(f"Result does not match configuration: {experiment_id}")
         key = observed[: len(PAIR)]
         fingerprints = record.get("split_sha256")
-        if not isinstance(fingerprints, dict) or set(fingerprints) != {
-            "labeled",
-            "unlabeled",
-            "test",
-        }:
+        if (
+            not isinstance(fingerprints, dict)
+            or set(fingerprints) != {"labeled", "unlabeled", "test"}
+            or any(
+                not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value)
+                for value in fingerprints.values()
+            )
+        ):
             raise ValueError(f"Incomplete split fingerprints: {experiment_id}")
         partition = (fingerprints, record.get("dataset_checksum"))
         if partitions.setdefault(key, partition) != partition:
@@ -115,42 +136,72 @@ def load_run(run_dir: Path) -> pd.DataFrame:
         lambda model: f" / {model}" if model else ""
     )
     results["total_time_s"] = results["fit_time"] + results["predict_time"]
+    for metric in ("auprc", "ssl_coverage", "peak_ram_bytes", "peak_gpu_bytes"):
+        if metric not in results:
+            results[metric] = np.nan
+    if "execution_device" not in results:
+        results["execution_device"] = pd.NA
     return results
 
 
 def paired_f1(results: pd.DataFrame) -> pd.DataFrame:
-    """Compare Self-Training with its supervised model on the same split."""
+    """Compare SSL with a supervised reference on each split."""
     split = ["dataset_name", "seed"]
     scores = results.pivot(index=split, columns="strategy", values="f1_macro")
     deltas = {}
+    supervised = results.loc[
+        results["ssl_method"].eq("supervised"), "strategy"
+    ].unique()
     for row in (
         results[["strategy", "ssl_method", "model_name"]].drop_duplicates().itertuples()
     ):
         baseline = f"supervised / {row.model_name}"
         if row.ssl_method == "self_training" and baseline in scores:
             deltas[row.strategy] = scores[row.strategy] - scores[baseline]
-    return pd.DataFrame(deltas, index=scores.index).groupby(level="dataset_name").mean()
+        elif row.ssl_method == "label_spreading" and len(supervised):
+            deltas[row.strategy] = scores[row.strategy] - scores[supervised].max(axis=1)
+    return pd.DataFrame(deltas, index=scores.index)
 
 
-def summarise(results: pd.DataFrame, deltas: pd.DataFrame) -> pd.DataFrame:
-    by_dataset = results.groupby(["dataset_name", "strategy"])[
-        ["f1_macro", "balanced_accuracy", "log_loss", "total_time_s"]
-    ].mean()
+def summarise(
+    results: pd.DataFrame, by_dataset: pd.DataFrame, deltas: pd.DataFrame
+) -> pd.DataFrame:
     f1 = by_dataset["f1_macro"].unstack()
-    summary = by_dataset.groupby(level="strategy").mean().add_prefix("mean_")
+    summary = (
+        by_dataset[list(REPORT_METRICS)]
+        .groupby(level="strategy")
+        .mean()
+        .rename(columns=REPORT_METRICS)
+    )
     summary["median_total_time_s"] = (
         by_dataset["total_time_s"].groupby(level="strategy").median()
     )
     summary["mean_f1_rank"] = (
         f1.round(F1_RANK_DECIMALS).rank(axis=1, ascending=False).mean()
     )
+    rounded = f1.round(F1_RANK_DECIMALS)
+    summary["datasets_best_f1"] = rounded.eq(rounded.max(axis=1), axis=0).sum()
     summary["datasets"] = len(f1)
     summary["seeds_per_dataset"] = results["seed"].nunique()
+    summary["execution_device"] = results.groupby("strategy")[
+        "execution_device"
+    ].first()
     if not deltas.empty:
-        summary["mean_f1_delta_vs_supervised"] = deltas.mean()
-        summary["datasets_improved"] = (deltas > TIE_TOLERANCE).sum()
-        summary["datasets_tied"] = (deltas.abs() <= TIE_TOLERANCE).sum()
-        summary["datasets_worsened"] = (deltas < -TIE_TOLERANCE).sum()
+        by_dataset_delta = deltas.groupby(level="dataset_name")
+        means = by_dataset_delta.mean()
+        summary["ssl_reference"] = [
+            {
+                "self_training": "same supervised classifier",
+                "label_spreading": "best supervised score per split",
+            }.get(name.split(" / ")[0])
+            for name in summary.index
+        ]
+        summary.loc[~summary.index.isin(means.columns), "ssl_reference"] = None
+        summary["mean_f1_delta_vs_supervised"] = means.mean()
+        summary["mean_within_dataset_delta_std"] = by_dataset_delta.std().mean()
+        summary["datasets_improved"] = (means > TIE_TOLERANCE).sum()
+        summary["datasets_tied"] = (means.abs() <= TIE_TOLERANCE).sum()
+        summary["datasets_worsened"] = (means < -TIE_TOLERANCE).sum()
     return summary.sort_values(
         ["mean_f1_rank", "mean_f1_macro"], ascending=[True, False]
     )
@@ -168,7 +219,9 @@ def comparison_figure(summary, deltas, fraction, test_size, path, dpi):
             "width_ratios": [1, 1, 1.65] if not deltas.empty else [1, 1],
         },
     )
-    fig.suptitle(f"{fraction:.0%} labeled training data · {test_size:.0%} test split")
+    fig.suptitle(
+        f"{fraction * 100:g}% labeled training data · {test_size * 100:g}% test split"
+    )
     ranks, cost = axes[:2]
     ranks.plot(summary["mean_f1_rank"], range(len(summary)), "o", color="#285F91")
     ranks.invert_yaxis()
@@ -216,7 +269,7 @@ def comparison_figure(summary, deltas, fraction, test_size, path, dpi):
             rotation=25,
             ha="right",
         )
-        ax.set_title("Self-Training vs. supervised")
+        ax.set_title("SSL vs. supervised")
         for row, values in enumerate(deltas.to_numpy() * 100):
             for col, value in enumerate(values):
                 color = "white" if abs(value) > 0.62 * limit else "#243447"
@@ -227,7 +280,7 @@ def comparison_figure(summary, deltas, fraction, test_size, path, dpi):
     fig.savefig(path, dpi=dpi)
 
 
-def label_curve(summary, test_size, path, dpi):
+def label_curve(summary, aulc, test_size, path, dpi):
     fig = Figure(figsize=(8, 4.5), layout="constrained")
     FigureCanvasAgg(fig)
     ax = fig.subplots()
@@ -236,7 +289,7 @@ def label_curve(summary, test_size, path, dpi):
             rows["label_fraction"],
             rows["mean_f1_macro"],
             marker="o",
-            label=strategy.replace("_", " "),
+            label=f"{strategy.replace('_', ' ')} ({aulc.loc[strategy, 'aulc_f1']:.3f})",
         )
     ax.xaxis.set_major_formatter(PercentFormatter(1))
     ax.set(
@@ -245,7 +298,9 @@ def label_curve(summary, test_size, path, dpi):
         ylabel="Mean macro F1",
     )
     ax.grid(alpha=0.25)
-    ax.legend(loc="upper left", bbox_to_anchor=(1, 1), frameon=False)
+    ax.legend(
+        loc="upper left", bbox_to_anchor=(1, 1), frameon=False, title="Strategy (AULC)"
+    )
     fig.savefig(path, dpi=dpi)
 
 
@@ -254,12 +309,41 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 160) -> No
     output = output if output is not None else run_dir
     output.mkdir(parents=True, exist_ok=True)
     summaries = []
+    dataset_reports = []
     for (fraction, test_size), group in results.groupby(SETTINGS):
         deltas = paired_f1(group)
-        summary = summarise(group, deltas)
+        metadata = [
+            column
+            for column in ("n_train", "n_classes", "minority_class_share")
+            if column in group
+        ]
+        by_dataset = group.groupby(["dataset_name", "strategy"])[
+            [*REPORT_METRICS, *metadata]
+        ].mean()
+        summary = summarise(group, by_dataset, deltas)
+        dataset_deltas = deltas.groupby(level="dataset_name").mean()
         if len(summary) > 1:
             path = output / f"comparison_labels_{fraction}_test_{test_size}.png"
-            comparison_figure(summary, deltas, fraction, test_size, path, dpi)
+            comparison_figure(summary, dataset_deltas, fraction, test_size, path, dpi)
+            details = by_dataset[["f1_macro", *metadata]].copy()
+            scores = details["f1_macro"].round(F1_RANK_DECIMALS)
+            details["f1_rank"] = scores.groupby(level="dataset_name").rank(
+                method="min",
+                ascending=False,
+            )
+            details["f1_gap_to_best"] = (
+                scores.groupby(level="dataset_name").transform("max") - scores
+            )
+            details["f1_delta_vs_supervised"] = (
+                dataset_deltas.rename_axis(columns="strategy").stack()
+                if not dataset_deltas.empty
+                else np.nan
+            )
+            dataset_reports.append(
+                details.reset_index().assign(
+                    label_fraction=fraction, test_size=test_size
+                )
+            )
         summaries.append(
             summary.reset_index().assign(label_fraction=fraction, test_size=test_size)
         )
@@ -277,11 +361,40 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 160) -> No
         output / "comparison.csv",
         index=False,
     )
+    if dataset_reports:
+        pd.concat(dataset_reports, ignore_index=True).to_csv(
+            output / "dataset_comparison.csv",
+            index=False,
+        )
+    curve_summaries = []
     for test_size, group in comparison.groupby("test_size"):
         if group["label_fraction"].nunique() > 1:
-            label_curve(
-                group, test_size, output / f"label_curve_test_{test_size}.png", dpi
+            scores = group.pivot(
+                index="label_fraction", columns="strategy", values="mean_f1_macro"
             )
+            budgets = scores.index.to_numpy()
+            widths = np.diff(budgets)
+            rows = scores.to_numpy()
+            area = ((rows[:-1] + rows[1:]) / 2 * widths[:, None]).sum(axis=0)
+            aulc = pd.DataFrame({"aulc_f1": area / widths.sum()}, index=scores.columns)
+            curve_summaries.append(
+                aulc.reset_index().assign(
+                    test_size=test_size,
+                    min_label_fraction=budgets[0],
+                    max_label_fraction=budgets[-1],
+                )
+            )
+            label_curve(
+                group,
+                aulc,
+                test_size,
+                output / f"label_curve_test_{test_size}.png",
+                dpi,
+            )
+    if curve_summaries:
+        pd.concat(curve_summaries, ignore_index=True).to_csv(
+            output / "learning_curve_auc.csv", index=False
+        )
 
 
 def main(default_output: Path | None = None) -> None:

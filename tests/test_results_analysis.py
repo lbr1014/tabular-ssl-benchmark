@@ -1,0 +1,76 @@
+"""Verify analysis of an exported benchmark run."""
+
+import json
+from dataclasses import replace
+from pathlib import Path
+from runpy import run_path
+
+import pandas as pd
+import pytest
+
+from benchmark.orchestrator import run_and_save_benchmark
+from config.models import BenchmarkConfig, DatasetConfig, SSLMethodConfig
+
+
+def test_analysis_reports_full_evaluation_and_checks_fingerprints(
+    tmp_path,
+    monkeypatch,
+    mixed_dataset,
+):
+    dataset = replace(mixed_dataset, source_id=61)
+    monkeypatch.setattr("benchmark.orchestrator.load_openml_dataset", lambda _: dataset)
+    run_and_save_benchmark(
+        datasets=(DatasetConfig(name=dataset.name, openml_id=61),),
+        benchmark=BenchmarkConfig(
+            models=("logistic_regression",),
+            ssl_methods=(
+                SSLMethodConfig(name="supervised"),
+                SSLMethodConfig(name="self_training"),
+            ),
+            label_fractions=(0.2, 0.6),
+            seeds=(42,),
+            test_size=0.2,
+        ),
+        output_dir=tmp_path,
+    )
+    script = Path(__file__).resolve().parents[1] / "scripts" / "analyse_results.py"
+    analysis = run_path(str(script))
+    analysis["analyse_run"](tmp_path, dpi=50)
+
+    comparison = pd.read_csv(tmp_path / "comparison.csv")
+    assert (
+        comparison[
+            [
+                "mean_auprc",
+                "mean_roc_auc",
+                "mean_brier_score",
+                "mean_ece",
+                "mean_nll",
+                "mean_peak_ram_bytes",
+            ]
+        ]
+        .notna()
+        .all()
+        .all()
+    )
+    ssl = comparison[comparison["strategy"].str.startswith("self_training")]
+    assert ssl["mean_ssl_coverage"].between(0, 1).all()
+    assert ssl["mean_f1_delta_vs_supervised"].notna().all()
+    assert comparison["mean_peak_gpu_bytes"].isna().all()
+
+    expected_aulc = comparison.groupby("strategy")["mean_f1_macro"].mean()
+    aulc = pd.read_csv(tmp_path / "learning_curve_auc.csv").set_index("strategy")
+    assert aulc["aulc_f1"].to_dict() == pytest.approx(expected_aulc.to_dict())
+    details = pd.read_csv(tmp_path / "dataset_comparison.csv")
+    assert details["f1_gap_to_best"].ge(0).all()
+    assert details["minority_class_share"].eq(0.5).all()
+
+    results = tmp_path / "results.jsonl"
+    rows = [
+        json.loads(line) for line in results.read_text(encoding="utf-8").splitlines()
+    ]
+    for row in rows:
+        row["split_sha256"] = dict.fromkeys(("labeled", "unlabeled", "test"))
+    results.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+    with pytest.raises(ValueError, match="Incomplete split fingerprints"):
+        analysis["load_run"](tmp_path)
