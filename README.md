@@ -71,6 +71,8 @@ python scripts/analyse_results.py results/my-run
   best supervised score on the same split. Coverage is the share of unlabeled
   training rows accepted as pseudo-labels or reached by label propagation.
   Coverage is undefined for supervised runs and fully labeled training splits.
+  `paired_f1_labels_*_test_*.png` shows each dataset's mean paired change and
+  the equally weighted mean across datasets for each SSL strategy.
   Runs with multiple label fractions also produce a curve and
   `learning_curve_auc.csv`. AULC is the trapezoidal area under the macro F1 curve
   divided by the span of the tested label fractions.
