@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
-from matplotlib.ticker import PercentFormatter
+from matplotlib.ticker import MaxNLocator, PercentFormatter
 
 from benchmark.experiment import ExperimentConfig
 from config.matrix import generate_experiment_matrix
@@ -207,6 +207,47 @@ def summarise(
     )
 
 
+def paired_f1_figure(dataset_deltas, fraction, test_size, path, dpi):
+    changes = dataset_deltas * 100
+    fig = Figure(
+        figsize=(2.0 + 2.8 * len(changes.columns), max(3.6, 0.28 * len(changes) + 2.2)),
+        layout="constrained",
+    )
+    FigureCanvasAgg(fig)
+    axes = fig.subplots(
+        1, len(changes.columns), sharex=True, sharey=True, squeeze=False
+    )
+    positions = np.arange(len(changes))
+    mean_position = len(changes) + 0.35
+    limit = max(changes.abs().max().max() * 1.12, 0.1)
+    for ax, (strategy, values) in zip(axes[0], changes.items()):
+        method, _, model = strategy.partition(" / ")
+        reference = (
+            f"Supervised {model.replace('_', ' ')}"
+            if model
+            else ("Best supervised score per split")
+        )
+        title = (
+            f"{method.replace('_', ' ')} / {model.replace('_', ' ')}"
+            if model
+            else (method.replace("_", " "))
+        )
+        ax.set_title(f"{title}\nvs. {reference}", fontsize=9)
+        ax.axvline(0, color="#525D68", linewidth=1)
+        ax.axhline(len(changes) - 0.25, color="#CBD2D9", linewidth=0.8)
+        ax.scatter(values, positions, color="#285F91", zorder=3)
+        ax.scatter(values.mean(), mean_position, marker="D", color="#AD4E13", zorder=3)
+        ax.xaxis.set_major_locator(MaxNLocator(nbins=5, symmetric=True))
+    axes[0, 0].set_yticks([*positions, mean_position], [*changes.index, "Mean"])
+    axes[0, 0].set(xlim=(-limit, limit), ylim=(mean_position + 0.6, -0.6))
+    fig.suptitle(
+        "Macro F1 change versus supervised reference\n"
+        f"{fraction:.2%} labeled training data · {test_size:.2%} test split"
+    )
+    fig.supxlabel("Change in macro F1 (percentage points)")
+    fig.savefig(path, dpi=dpi)
+
+
 def comparison_figure(summary, deltas, fraction, test_size, path, dpi):
     fig = Figure(
         figsize=(12, max(4.5, 0.45 * len(summary) + 2.2)), layout="constrained"
@@ -322,6 +363,14 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 160) -> No
         ].mean()
         summary = summarise(group, by_dataset, deltas)
         dataset_deltas = deltas.groupby(level="dataset_name").mean()
+        if not dataset_deltas.empty:
+            paired_f1_figure(
+                dataset_deltas,
+                fraction,
+                test_size,
+                output / f"paired_f1_labels_{fraction}_test_{test_size}.png",
+                dpi,
+            )
         if len(summary) > 1:
             path = output / f"comparison_labels_{fraction}_test_{test_size}.png"
             comparison_figure(summary, dataset_deltas, fraction, test_size, path, dpi)
