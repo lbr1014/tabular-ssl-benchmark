@@ -5,6 +5,8 @@ experiments.
 """
 
 import hashlib
+import os
+import warnings
 from time import perf_counter
 
 import numpy as np
@@ -29,6 +31,7 @@ from evaluation.metrics import (
 from models.base import BenchmarkClassifier
 from config.matrix import ExperimentSpec
 from models.factory import create_classifier
+from models.tabpfn import create_tabpfn_v2
 from collections.abc import Mapping
 
 from ssl_methods.base import SSLMethod
@@ -313,14 +316,36 @@ def run_experiment_spec(
             "must not specify a base model."
         )
 
-    return run_experiment(
-        dataset=dataset,
-        model=model,
-        ssl_method=ssl_method,
-        label_fraction=spec.label_fraction,
-        seed=spec.seed,
-        test_size=spec.test_size,
-    )
+    def execute():
+        return run_experiment(
+            dataset=dataset,
+            model=model,
+            ssl_method=ssl_method,
+            label_fraction=spec.label_fraction,
+            seed=spec.seed,
+            test_size=spec.test_size,
+        )
+
+    if (
+        spec.model_name != "tabpfn_v2"
+        or os.environ.get("TABPFN_V2_DEVICE", "auto") != "auto"
+        or not model.execution_device.startswith("cuda")
+    ):
+        return execute()
+
+    from torch import cuda
+
+    try:
+        return execute()
+    except cuda.OutOfMemoryError:
+        warnings.warn(
+            f"CUDA out of memory on {dataset.name}. Retrying TabPFN on CPU.",
+            RuntimeWarning,
+        )
+    # Restart the entire split so timings and metadata describe the CPU run.
+    model = create_tabpfn_v2(spec.seed, force_cpu=True)
+    ssl_method = create_ssl_method(spec.ssl_method.name, **spec.ssl_method.params)
+    return execute()
 
 def run_benchmark_matrix(
     matrix: tuple[ExperimentSpec, ...],
