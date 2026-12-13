@@ -26,6 +26,10 @@ class LabelSpreadingClassifier(SklearnClassifier):
     def predict(self, X: FeatureMatrix) -> np.ndarray:
         return self.classes_[self.predict_proba(X).argmax(axis=1)]
 
+    def propagated_count(self, n_labeled: int) -> int:
+        distributions = self._estimator.label_distributions_[n_labeled:]
+        return int(np.count_nonzero(distributions.sum(axis=1) > 0))
+
     def predict_proba(self, X: FeatureMatrix) -> np.ndarray:
         with np.errstate(divide="ignore", invalid="ignore"):
             probabilities = super().predict_proba(X)
@@ -95,7 +99,7 @@ class LabelSpreadingMethod(SSLMethod):
         x_labeled: FeatureMatrix,
         y_labeled: TargetArray,
         x_unlabeled: FeatureMatrix,
-    ) -> BenchmarkClassifier:
+    ) -> LabelSpreadingClassifier:
         """Fit the graph and retain the original class labels for evaluation."""
         if model is not None:
             raise ValueError("Label Spreading does not accept a base model.")
@@ -116,4 +120,15 @@ class LabelSpreadingMethod(SSLMethod):
             tol=self.tol,
             n_jobs=1,
         )
-        return LabelSpreadingClassifier(estimator, encoder).fit(features, targets)
+        classifier = LabelSpreadingClassifier(estimator, encoder)
+        classifier.fit(features, targets)
+        return classifier
+
+    def fit_with_coverage(
+        self, *, model: BenchmarkClassifier | None, x_labeled: FeatureMatrix,
+        y_labeled: TargetArray, x_unlabeled: FeatureMatrix,
+    ) -> tuple[BenchmarkClassifier, int]:
+        fitted = self.fit(
+            model=model, x_labeled=x_labeled, y_labeled=y_labeled, x_unlabeled=x_unlabeled,
+        )
+        return fitted, fitted.propagated_count(len(x_labeled))

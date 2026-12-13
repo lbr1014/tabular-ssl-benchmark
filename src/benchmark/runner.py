@@ -5,6 +5,8 @@ experiments.
 """
 
 import hashlib
+import os
+import warnings
 from time import perf_counter
 
 import numpy as np
@@ -21,6 +23,7 @@ from datasets.preprocessing import (
 )
 from datasets.split import create_ssl_split
 from evaluation.calibration import compute_calibration_metrics
+from evaluation.efficiency import measure_resources
 from evaluation.metrics import (
     compute_classification_metrics,
     compute_probabilistic_metrics,
@@ -28,6 +31,7 @@ from evaluation.metrics import (
 from models.base import BenchmarkClassifier
 from config.matrix import ExperimentSpec
 from models.factory import create_classifier
+from models.tabpfn import create_tabpfn_v2
 from collections.abc import Mapping
 
 from ssl_methods.base import SSLMethod
@@ -127,29 +131,26 @@ def run_experiment(
         x_test,
     )
 
-    fit_start = perf_counter()
+    device = model.execution_device if model is not None else "cpu"
+    with measure_resources(device) as (resources, synchronize):
+        fit_start = perf_counter()
+        fitted_model, n_covered = ssl_method.fit_with_coverage(
+            model=model,
+            x_labeled=x_labeled_transformed,
+            y_labeled=y_labeled.to_numpy(),
+            x_unlabeled=x_unlabeled_transformed,
+        )
+        synchronize()
+        fit_time = perf_counter() - fit_start
 
-    fitted_model = ssl_method.fit(
-        model=model,
-        x_labeled=x_labeled_transformed,
-        y_labeled=y_labeled.to_numpy(),
-        x_unlabeled=x_unlabeled_transformed,
-    )
-
-    fit_time = perf_counter() - fit_start
-
-    predict_start = perf_counter()
-
-    probabilities = np.asarray(
-        fitted_model.predict_proba(x_test_transformed),
-        dtype=np.float64,
-    )
-    classes = fitted_model.classes_
-    predictions = classes[probabilities.argmax(axis=1)]
-
-    predict_time = (
-        perf_counter() - predict_start
-    )
+        predict_start = perf_counter()
+        probabilities = np.asarray(
+            fitted_model.predict_proba(x_test_transformed), dtype=np.float64,
+        )
+        classes = fitted_model.classes_
+        predictions = classes[probabilities.argmax(axis=1)]
+        synchronize()
+        predict_time = perf_counter() - predict_start
 
     y_test_array = y_test.to_numpy()
 
@@ -198,6 +199,16 @@ def run_experiment(
         n_unlabeled=len(split.unlabeled_indices),
         n_test=len(split.test_indices),
         metadata={
+            "n_unlabeled_covered": n_covered,
+            "ssl_coverage": (
+                n_covered / len(x_unlabeled)
+                if n_covered is not None and len(x_unlabeled) else None
+            ),
+            "execution_device": device,
+            "peak_ram_bytes": resources.peak_ram_bytes,
+            "peak_gpu_bytes": resources.peak_gpu_bytes,
+            "n_classes": len(classes),
+            "minority_class_share": float(dataset.y.value_counts(normalize=True).min()),
             "dataset_source": dataset.source,
             "dataset_source_id": dataset.source_id,
             "dataset_source_version": dataset.source_version,
@@ -305,14 +316,36 @@ def run_experiment_spec(
             "must not specify a base model."
         )
 
-    return run_experiment(
-        dataset=dataset,
-        model=model,
-        ssl_method=ssl_method,
-        label_fraction=spec.label_fraction,
-        seed=spec.seed,
-        test_size=spec.test_size,
-    )
+    def execute():
+        return run_experiment(
+            dataset=dataset,
+            model=model,
+            ssl_method=ssl_method,
+            label_fraction=spec.label_fraction,
+            seed=spec.seed,
+            test_size=spec.test_size,
+        )
+
+    if (
+        spec.model_name != "tabpfn_v2"
+        or os.environ.get("TABPFN_V2_DEVICE", "auto") != "auto"
+        or not model.execution_device.startswith("cuda")
+    ):
+        return execute()
+
+    from torch import cuda
+
+    try:
+        return execute()
+    except cuda.OutOfMemoryError:
+        warnings.warn(
+            f"CUDA out of memory on {dataset.name}. Retrying TabPFN on CPU.",
+            RuntimeWarning,
+        )
+    # Restart the entire split so timings and metadata describe the CPU run.
+    model = create_tabpfn_v2(spec.seed, force_cpu=True)
+    ssl_method = create_ssl_method(spec.ssl_method.name, **spec.ssl_method.params)
+    return execute()
 
 def run_benchmark_matrix(
     matrix: tuple[ExperimentSpec, ...],
