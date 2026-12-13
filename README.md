@@ -2,7 +2,7 @@
 
 ## Objective
 
-Compare supervised learning, Self-Training, and Label Spreading on tabular classification tasks with limited labeled data. The benchmark uses reproducible splits and supports Logistic Regression, Random Forest, and optional TabPFN v2.
+Compare semi-supervised methods with the tabular foundation model TabPFN v2 on reproducible splits with limited labeled data. The default experiment evaluates Logistic Regression, Random Forest, and TabPFN v2 both supervised and with Self-Training, plus standalone Label Spreading.
 
 ## Repository structure
 
@@ -41,18 +41,30 @@ python -m venv .venv
 Activate it with `source .venv/bin/activate` on Linux or macOS, or `.\.venv\Scripts\Activate.ps1` in Windows PowerShell. Install the project and test dependencies.
 
 ```bash
-python -m pip install -e ".[dev]"
+python -m pip install -e ".[dev,tabpfn]"
 ```
 
-For TabPFN v2, install `python -m pip install -e ".[tabpfn]"` and set `TABPFN_V2_CHECKPOINT` to the absolute path of your local `tabpfn-v2-classifier.ckpt`.
+The default experiment requires `TABPFN_V2_CHECKPOINT` to point to the absolute path of your local `tabpfn-v2-classifier.ckpt`.
 
 ## Running the benchmark
 
-Run from the repository root with the virtual environment active. `configs/datasets.yaml` selects datasets by OpenML ID. The benchmark downloads them if they are missing from the local cache. `configs/benchmark.yaml` defines the models, SSL methods, labeled fractions, seeds, and held-out test fraction. The default configuration uses Logistic Regression, Random Forest, and Label Spreading. To include TabPFN v2, complete the optional installation and add `tabpfn_v2` to the `models` list.
+Run from the repository root with the virtual environment active. `configs/datasets.yaml` selects datasets by OpenML ID. The benchmark downloads them if they are missing from the local cache. `configs/benchmark.yaml` defines the models, SSL methods, labeled fractions, seeds, and held-out test fraction. Logistic Regression, Random Forest, and Label Spreading run on CPU. TabPFN automatically uses CUDA when available.
 
 ```bash
 tabular-ssl-benchmark --datasets-config configs/datasets.yaml --benchmark-config configs/benchmark.yaml --output-dir results/my-run
 ```
+
+### Running with TabPFN and CUDA
+
+After installing the TabPFN extra, install a CUDA-enabled PyTorch build compatible with your NVIDIA driver. Check CUDA availability in the same environment. For example, in PowerShell with a local checkpoint under `.venv`:
+
+```powershell
+python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
+$env:TABPFN_V2_CHECKPOINT = (Resolve-Path .venv/tabpfn-v2-classifier.ckpt).Path
+tabular-ssl-benchmark --datasets-config configs/datasets.yaml --benchmark-config configs/benchmark.yaml --output-dir results/with-tabpfn
+```
+
+TabPFN uses `TABPFN_V2_DEVICE=auto` by default for supervised learning and Self-Training. It selects `cuda:0` when available and CPU otherwise. If CUDA runs out of memory, the benchmark warns and retries that experiment on CPU. Timings and memory measurements cover the successful attempt. Set `TABPFN_V2_DEVICE` to `cpu`, `cuda` or `cuda:<index>` to require a specific device. Explicit CUDA requests fail if unavailable. Check `execution_device` and `peak_gpu_bytes` in each result's metadata.
 
 After the benchmark completes, the directory contains the configuration and run metadata alongside `results.csv` and `results.jsonl`. Pass that directory to the analysis script.
 
@@ -77,9 +89,8 @@ python scripts/analyse_results.py results/my-run
   `learning_curve_auc.csv`. AULC is the trapezoidal area under the macro F1 curve
   divided by the span of the tested label fractions.
 - **Efficiency.** The report includes fit and prediction time, sampled peak
-  process RAM (RSS), and peak memory allocated by PyTorch on CUDA. TabPFN uses
-  CPU by default. Set `TABPFN_V2_DEVICE` to `cuda:0` to evaluate it on a
-  compatible GPU. GPU memory is blank for CPU runs.
+  process RAM (RSS), and peak memory allocated by PyTorch on CUDA.
+  GPU memory is blank for CPU runs.
 - **Meta-analysis.** The comparison figure combines ranking, runtime, and
   paired gains. `dataset_comparison.csv` identifies where each strategy wins
   or ties, shows the gap to the best score, and includes the training size and,
