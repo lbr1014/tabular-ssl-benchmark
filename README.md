@@ -84,6 +84,10 @@ python scripts/analyse_results.py results/my-run
   paired gains. `dataset_comparison.csv` identifies where each strategy wins
   or ties, shows the gap to the best score, and includes the training size and,
   when available, the number of classes and minority-class share.
+  Figures are exported as PNG and vector PDF. In the paired difference plot,
+  the bar shows the range of means after dropping one dataset at a time.
+  The runtime panel highlights the Pareto frontier for higher macro F1 and
+  lower total runtime.
 
 Existing runs retain their recorded metrics. AUPRC, coverage, and memory require
 a new benchmark run if the original run did not record them.

@@ -41,6 +41,7 @@ def test_analysis_reports_full_evaluation_and_checks_fingerprints(
     for fraction in (0.2, 0.6):
         figure = tmp_path / f"paired_f1_labels_{fraction}_test_0.2.png"
         assert figure.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+        assert figure.with_suffix(".pdf").read_bytes().startswith(b"%PDF-")
     assert (
         comparison[
             [

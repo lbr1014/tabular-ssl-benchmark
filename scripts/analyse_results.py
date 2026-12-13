@@ -3,13 +3,14 @@
 import argparse
 import json
 import re
+from itertools import cycle
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
-from matplotlib.ticker import MaxNLocator, PercentFormatter
+from matplotlib.ticker import FixedLocator, FuncFormatter, MaxNLocator, PercentFormatter
 
 from benchmark.experiment import ExperimentConfig
 from config.matrix import generate_experiment_matrix
@@ -207,6 +208,28 @@ def summarise(
     )
 
 
+def strategy_label(strategy, separator=" · "):
+    method, _, model = strategy.partition(" / ")
+    method_label = {"self_training": "Self-training"}.get(
+        method, method.replace("_", " ").capitalize()
+    )
+    model_label = {"tabpfn_v2": "TabPFN v2"}.get(model, model.replace("_", " "))
+    return separator.join(filter(None, (method_label, model_label)))
+
+
+def style_axis(ax, *, grid_axis="x"):
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.spines[["left", "bottom"]].set_color("#CBD5E1")
+    ax.tick_params(length=0, pad=6, labelcolor="#334155", labelsize=9)
+    ax.set_axisbelow(True)
+    ax.grid(axis=grid_axis, color="#E2E8F0", linewidth=0.8)
+
+
+def save_figure(fig, path, dpi):
+    fig.savefig(path, dpi=dpi)
+    fig.savefig(path.with_suffix(".pdf"))
+
+
 def paired_f1_figure(dataset_deltas, fraction, test_size, path, dpi):
     changes = dataset_deltas * 100
     fig = Figure(
@@ -221,36 +244,76 @@ def paired_f1_figure(dataset_deltas, fraction, test_size, path, dpi):
     mean_position = len(changes) + 0.35
     limit = max(changes.abs().max().max() * 1.12, 0.1)
     for ax, (strategy, values) in zip(axes[0], changes.items()):
-        method, _, model = strategy.partition(" / ")
+        _, _, model = strategy.partition(" / ")
         reference = (
-            f"Supervised {model.replace('_', ' ')}"
+            "vs. the same model, supervised"
             if model
-            else ("Best supervised score per split")
+            else "vs. best supervised per split"
         )
-        title = (
-            f"{method.replace('_', ' ')} / {model.replace('_', ' ')}"
-            if model
-            else (method.replace("_", " "))
+        ax.set_title(
+            strategy_label(strategy, "\n"), fontsize=10, fontweight="bold", pad=23
         )
-        ax.set_title(f"{title}\nvs. {reference}", fontsize=9)
-        ax.axvline(0, color="#525D68", linewidth=1)
-        ax.axhline(len(changes) - 0.25, color="#CBD2D9", linewidth=0.8)
+        ax.text(
+            0.5,
+            1.025,
+            reference,
+            transform=ax.transAxes,
+            ha="center",
+            va="bottom",
+            color="#475569",
+            fontsize=8,
+        )
+        style_axis(ax, grid_axis="y")
+        ax.axhline(len(changes) - 0.25, color="#CBD5E1", linewidth=0.8)
+        ax.axvline(0, color="#475569", linewidth=1, linestyle="--")
         ax.scatter(values, positions, color="#285F91", zorder=3)
-        ax.scatter(values.mean(), mean_position, marker="D", color="#AD4E13", zorder=3)
+        mean = values.mean()
+        if values.count() > 1:
+            leave_one_out = (values.sum() - values) / (values.count() - 1)
+            ax.hlines(
+                mean_position,
+                leave_one_out.min(),
+                leave_one_out.max(),
+                linewidth=2,
+                color="#AD4E13",
+                zorder=3,
+            )
+        ax.scatter(mean, mean_position, marker="D", color="#AD4E13", zorder=4)
+        ax.annotate(
+            f"{mean:+.2f}",
+            (mean, mean_position),
+            xytext=(0, -8),
+            textcoords="offset points",
+            ha="center",
+            va="top",
+            color="#8F3C0D",
+            fontsize=9,
+            fontweight="bold",
+        )
         ax.xaxis.set_major_locator(MaxNLocator(nbins=5, symmetric=True))
-    axes[0, 0].set_yticks([*positions, mean_position], [*changes.index, "Mean"])
-    axes[0, 0].set(xlim=(-limit, limit), ylim=(mean_position + 0.6, -0.6))
+        ax.xaxis.set_major_formatter(
+            FuncFormatter(lambda value, _: f"{value:+g}" if value else "0")
+        )
+    axes[0, 0].set_yticks([*positions, mean_position], [*changes.index, "Dataset mean"])
+    axes[0, 0].set(xlim=(-limit, limit), ylim=(mean_position + 0.85, -0.6))
     fig.suptitle(
-        "Macro F1 change versus supervised reference\n"
-        f"{fraction:.2%} labeled training data · {test_size:.2%} test split"
+        "Paired differences in macro F1\n"
+        f"{len(changes)} datasets · {fraction * 100:g}% labeled training data · "
+        f"{test_size * 100:g}% test split",
+        fontsize=14,
+        fontweight="bold",
     )
-    fig.supxlabel("Change in macro F1 (percentage points)")
-    fig.savefig(path, dpi=dpi)
+    note = "Points: datasets · Diamonds: mean"
+    if len(changes) > 1:
+        note += " · Bars: range of means after omitting one dataset at a time"
+    fig.supxlabel(f"SSL minus supervised (percentage points)\n{note}", fontsize=9)
+    save_figure(fig, path, dpi)
 
 
 def comparison_figure(summary, deltas, fraction, test_size, path, dpi):
     fig = Figure(
-        figsize=(12, max(4.5, 0.45 * len(summary) + 2.2)), layout="constrained"
+        figsize=(16 if not deltas.empty else 10, max(4.8, 0.36 * len(summary) + 2.5)),
+        layout="constrained",
     )
     FigureCanvasAgg(fig)
     axes = fig.subplots(
@@ -261,41 +324,64 @@ def comparison_figure(summary, deltas, fraction, test_size, path, dpi):
         },
     )
     fig.suptitle(
-        f"{fraction * 100:g}% labeled training data · {test_size * 100:g}% test split"
+        "Predictive performance and runtime by strategy\n"
+        f"{fraction * 100:g}% labeled training data · {test_size * 100:g}% test split",
+        fontsize=14,
+        fontweight="bold",
     )
     ranks, cost = axes[:2]
     ranks.plot(summary["mean_f1_rank"], range(len(summary)), "o", color="#285F91")
     ranks.invert_yaxis()
     ranks.set_xlim(0.75, len(summary) + 0.25)
-    ranks.set_title("Macro F1 ranking")
+    ranks.set_title("(a) Mean macro F1 rank", loc="left", fontweight="bold")
     ranks.set_xlabel("Mean dataset rank (1 = best)")
-    ranks.grid(axis="x", alpha=0.25)
+    style_axis(ranks)
 
     times = summary["mean_total_time_s"]
+    scores = summary["mean_f1_macro"]
+    by_time = scores.groupby(times).max().sort_index()
+    frontier = by_time[by_time.gt(by_time.cummax().shift(fill_value=-np.inf))]
+    cost.plot(
+        frontier.index,
+        frontier,
+        color="#AD4E13",
+        linestyle="--",
+        marker="o",
+        markersize=13,
+        linewidth=1.4,
+        label="Pareto frontier",
+        zorder=2,
+    )
     cost.scatter(
         times,
-        summary["mean_f1_macro"],
-        c=summary["mean_f1_rank"],
-        cmap="viridis_r",
-        edgecolors="#243447",
-        vmin=1,
-        vmax=len(summary),
+        scores,
+        color="#285F91",
+        s=105,
+        zorder=3,
     )
-    for position, (time, f1) in enumerate(
-        zip(times, summary["mean_f1_macro"]), start=1
-    ):
+    for position, (time, f1) in enumerate(zip(times, scores), start=1):
         cost.annotate(
-            str(position), (time, f1), xytext=(5, 4), textcoords="offset points"
+            str(position),
+            (time, f1),
+            ha="center",
+            va="center",
+            fontsize=8,
+            color="white",
         )
     ranks.set_yticks(
         range(len(summary)),
-        [f"{i}. {label.replace('_', ' ')}" for i, label in enumerate(summary.index, 1)],
+        [f"{i}. {strategy_label(label)}" for i, label in enumerate(summary.index, 1)],
     )
     if times.gt(0).all():
         cost.set_xscale("log")
-    cost.set_title("Performance vs. cost")
-    cost.set(xlabel="Mean fit + predict time (s)", ylabel="Mean macro F1")
-    cost.grid(alpha=0.25)
+    cost.set_title("(b) Macro F1 vs. runtime", loc="left", fontweight="bold")
+    time_axis = "Mean fit + predict time (s)"
+    if times.gt(0).all():
+        time_axis += " · log scale"
+    cost.set(xlabel=time_axis, ylabel="Mean macro F1")
+    cost.margins(x=0.14, y=0.15)
+    style_axis(cost, grid_axis="both")
+    cost.legend(loc="lower left", frameon=False, fontsize=8)
 
     if not deltas.empty:
         ax = axes[2]
@@ -306,11 +392,11 @@ def comparison_figure(summary, deltas, fraction, test_size, path, dpi):
         ax.set_yticks(range(len(deltas)), deltas.index)
         ax.set_xticks(
             range(len(deltas.columns)),
-            [column.split(" / ")[-1].replace("_", " ") for column in deltas],
-            rotation=25,
-            ha="right",
+            [strategy_label(column, "\n") for column in deltas],
         )
-        ax.set_title("SSL vs. supervised")
+        ax.tick_params(length=0, labelsize=8, pad=6)
+        ax.spines[:].set_visible(False)
+        ax.set_title("(c) Paired differences by dataset", loc="left", fontweight="bold")
         for row, values in enumerate(deltas.to_numpy() * 100):
             for col, value in enumerate(values):
                 color = "white" if abs(value) > 0.62 * limit else "#243447"
@@ -318,31 +404,59 @@ def comparison_figure(summary, deltas, fraction, test_size, path, dpi):
                     col, row, f"{value:+.2f}", ha="center", va="center", color=color
                 )
         fig.colorbar(heat, ax=ax, label="Macro F1 change (percentage points)")
-    fig.savefig(path, dpi=dpi)
+    save_figure(fig, path, dpi)
 
 
 def label_curve(summary, aulc, test_size, path, dpi):
-    fig = Figure(figsize=(8, 4.5), layout="constrained")
+    fig = Figure(figsize=(10, 4.8), layout="constrained")
     FigureCanvasAgg(fig)
     ax = fig.subplots()
-    for strategy, rows in summary.groupby("strategy"):
+    for (strategy, area), marker, line_style in zip(
+        aulc["aulc_f1"].sort_values(ascending=False).items(),
+        cycle(("o", "s", "^", "D", "P", "v", "X")),
+        cycle(("-", "--", ":", "-.")),
+    ):
+        rows = summary.loc[summary["strategy"].eq(strategy)].sort_values(
+            "label_fraction"
+        )
         ax.plot(
             rows["label_fraction"],
             rows["mean_f1_macro"],
-            marker="o",
-            label=f"{strategy.replace('_', ' ')} ({aulc.loc[strategy, 'aulc_f1']:.3f})",
+            marker=marker,
+            markerfacecolor="none",
+            linestyle=line_style,
+            linewidth=1.8,
+            clip_on=False,
+            label=f"{strategy_label(strategy)} ({area:.3f})",
         )
+    budgets = sorted(summary["label_fraction"].unique())
+    if len(budgets) <= 8:
+        ax.xaxis.set_major_locator(FixedLocator(budgets))
     ax.xaxis.set_major_formatter(PercentFormatter(1))
+    low, high = ax.get_ylim()
+    ax.set_ylim(max(0, low), min(1, high))
     ax.set(
-        title=f"Label efficiency · {test_size:.0%} test split",
         xlabel="Labeled share of training data",
         ylabel="Mean macro F1",
     )
-    ax.grid(alpha=0.25)
-    ax.legend(
-        loc="upper left", bbox_to_anchor=(1, 1), frameon=False, title="Strategy (AULC)"
+    fig.suptitle(
+        "Learning curves by labeling budget",
+        fontsize=14,
+        fontweight="bold",
     )
-    fig.savefig(path, dpi=dpi)
+    ax.set_title(
+        f"{test_size * 100:g}% test split", loc="left", fontsize=10, color="#475569"
+    )
+    style_axis(ax, grid_axis="both")
+    ax.legend(
+        loc="upper left",
+        bbox_to_anchor=(1.03, 1),
+        frameon=False,
+        title="Strategy (normalized area under curve)",
+        fontsize=9,
+        title_fontsize=9,
+    )
+    save_figure(fig, path, dpi)
 
 
 def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 160) -> None:
