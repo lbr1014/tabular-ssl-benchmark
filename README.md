@@ -48,7 +48,64 @@ The default experiment requires `TABPFN_V2_CHECKPOINT` to point to the absolute 
 
 ## Running the benchmark
 
-Run from the repository root with the virtual environment active. `configs/datasets.yaml` selects datasets by OpenML ID. The benchmark downloads them if they are missing from the local cache. `configs/benchmark.yaml` defines the models, SSL methods, labeled fractions, seeds, and held-out test fraction. Logistic Regression, Random Forest, and Label Spreading run on CPU. TabPFN automatically uses CUDA when available.
+Run from the repository root with the virtual environment active.
+
+`configs/datasets.yaml` defines the dataset catalogue using OpenML IDs.
+Datasets are automatically downloaded when missing from the local cache.
+
+The benchmark includes seven OpenML datasets:
+
+- Iris
+- Breast Cancer Wisconsin
+- Diabetes
+- German Credit
+- Tic-Tac-Toe
+- Blood Transfusion
+- Vehicle
+
+`configs/benchmark.yaml` defines the classifiers, semi-supervised
+learning methods, labeled fractions, random seeds, and test split.
+
+The complete experimental configuration consists of:
+
+- 7 datasets.
+- 7 model/strategy combinations.
+- 5 labeled data fractions.
+- 5 random seeds.
+- A 20% held-out test split.
+
+This results in **1,225 experiments**.
+
+Logistic Regression, Random Forest, and Label Spreading run on CPU.
+TabPFN v2 automatically uses CUDA when available and falls back
+to CPU when necessary.
+
+Before running the benchmark, configure the local TabPFN checkpoint
+and dataset cache in PowerShell:
+
+```powershell
+$env:TABPFN_V2_CHECKPOINT = (Resolve-Path '.venv/tabpfn-v2-classifier.ckpt').Path
+$env:SCIKIT_LEARN_DATA = Join-Path (Get-Location) 'data/cache'
+$env:OMP_NUM_THREADS = '1'
+$env:MKL_NUM_THREADS = '1'
+$env:OPENBLAS_NUM_THREADS = '1'
+```
+
+### Pilot experiment
+
+A reduced configuration is available to validate the experimental
+pipeline before executing the complete benchmark.
+
+It runs 49 experiments across all seven datasets using one labeled
+fraction and one random seed.
+
+```powershell
+tabular-ssl-benchmark --datasets-config configs/datasets.yaml --benchmark-config tests/config/smoke/test_tabpfn_benchmark.yaml --output-dir results/v1-pilot
+```
+
+### Full experiment
+
+Run the complete benchmark using the default configuration:
 
 ```bash
 tabular-ssl-benchmark --datasets-config configs/datasets.yaml --benchmark-config configs/benchmark.yaml --output-dir results/my-run
