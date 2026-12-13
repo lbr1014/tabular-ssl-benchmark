@@ -11,6 +11,7 @@
 models:
   - logistic_regression
   - random_forest
+  - tabpfn_v2
 
 ssl_methods:
   - name: supervised
