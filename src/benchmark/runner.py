@@ -21,6 +21,7 @@ from datasets.preprocessing import (
 )
 from datasets.split import create_ssl_split
 from evaluation.calibration import compute_calibration_metrics
+from evaluation.efficiency import measure_resources
 from evaluation.metrics import (
     compute_classification_metrics,
     compute_probabilistic_metrics,
@@ -127,29 +128,26 @@ def run_experiment(
         x_test,
     )
 
-    fit_start = perf_counter()
+    device = model.execution_device if model is not None else "cpu"
+    with measure_resources(device) as (resources, synchronize):
+        fit_start = perf_counter()
+        fitted_model, n_covered = ssl_method.fit_with_coverage(
+            model=model,
+            x_labeled=x_labeled_transformed,
+            y_labeled=y_labeled.to_numpy(),
+            x_unlabeled=x_unlabeled_transformed,
+        )
+        synchronize()
+        fit_time = perf_counter() - fit_start
 
-    fitted_model = ssl_method.fit(
-        model=model,
-        x_labeled=x_labeled_transformed,
-        y_labeled=y_labeled.to_numpy(),
-        x_unlabeled=x_unlabeled_transformed,
-    )
-
-    fit_time = perf_counter() - fit_start
-
-    predict_start = perf_counter()
-
-    probabilities = np.asarray(
-        fitted_model.predict_proba(x_test_transformed),
-        dtype=np.float64,
-    )
-    classes = fitted_model.classes_
-    predictions = classes[probabilities.argmax(axis=1)]
-
-    predict_time = (
-        perf_counter() - predict_start
-    )
+        predict_start = perf_counter()
+        probabilities = np.asarray(
+            fitted_model.predict_proba(x_test_transformed), dtype=np.float64,
+        )
+        classes = fitted_model.classes_
+        predictions = classes[probabilities.argmax(axis=1)]
+        synchronize()
+        predict_time = perf_counter() - predict_start
 
     y_test_array = y_test.to_numpy()
 
@@ -198,6 +196,16 @@ def run_experiment(
         n_unlabeled=len(split.unlabeled_indices),
         n_test=len(split.test_indices),
         metadata={
+            "n_unlabeled_covered": n_covered,
+            "ssl_coverage": (
+                n_covered / len(x_unlabeled)
+                if n_covered is not None and len(x_unlabeled) else None
+            ),
+            "execution_device": device,
+            "peak_ram_bytes": resources.peak_ram_bytes,
+            "peak_gpu_bytes": resources.peak_gpu_bytes,
+            "n_classes": len(classes),
+            "minority_class_share": float(dataset.y.value_counts(normalize=True).min()),
             "dataset_source": dataset.source,
             "dataset_source_id": dataset.source_id,
             "dataset_source_version": dataset.source_version,
