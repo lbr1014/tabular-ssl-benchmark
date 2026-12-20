@@ -4,6 +4,8 @@ from itertools import permutations
 
 import pandas as pd
 
+from analysis.statistics import paired_bootstrap_ci
+
 PAIR = ["dataset_name", "label_fraction", "seed", "test_size"]
 TIE_TOLERANCE = 1e-10
 
@@ -22,6 +24,7 @@ def pairwise_f1(scores: pd.DataFrame) -> pd.DataFrame:
                 (delta.abs() <= TIE_TOLERANCE).sum(),
                 (delta < -TIE_TOLERANCE).sum(),
                 delta.mean(),
+                *paired_bootstrap_ci(delta),
             )
         )
     return pd.DataFrame(
@@ -34,6 +37,8 @@ def pairwise_f1(scores: pd.DataFrame) -> pd.DataFrame:
             "ties",
             "losses",
             "mean_f1_delta",
+            "mean_f1_delta_ci95_low",
+            "mean_f1_delta_ci95_high",
         ],
     )
 
