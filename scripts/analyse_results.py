@@ -83,6 +83,7 @@ def load_run(run_dir: Path) -> pd.DataFrame:
         expected[experiment.experiment_id] = spec
     seen = set()
     partitions = {}
+    test_partitions = {}
     for record in records:
         experiment_id = record["experiment_id"]
         spec = expected.get(experiment_id)
@@ -120,6 +121,10 @@ def load_run(run_dir: Path) -> pd.DataFrame:
         partition = (fingerprints, record.get("dataset_checksum"))
         if partitions.setdefault(key, partition) != partition:
             raise ValueError(f"Mismatched dataset or split: {experiment_id}")
+        test_key = (spec.dataset.name, spec.seed, spec.test_size)
+        test_partition = (fingerprints["test"], record.get("dataset_checksum"))
+        if test_partitions.setdefault(test_key, test_partition) != test_partition:
+            raise ValueError(f"Mismatched test or dataset across fractions: {experiment_id}")
 
     missing = expected.keys() - seen
     if missing:
@@ -137,11 +142,29 @@ def load_run(run_dir: Path) -> pd.DataFrame:
         lambda model: f" / {model}" if model else ""
     )
     results["total_time_s"] = results["fit_time"] + results["predict_time"]
+    results = add_full_label_reference(results)
     for metric in ("auprc", "ssl_coverage", "peak_ram_bytes", "peak_gpu_bytes"):
         if metric not in results:
             results[metric] = np.nan
     if "execution_device" not in results:
         results["execution_device"] = pd.NA
+    return results
+
+
+def add_full_label_reference(results: pd.DataFrame) -> pd.DataFrame:
+    """Pair each score with the fully labeled classifier on the same test set."""
+    results = results.copy()
+    results["full_label_reference"] = results["strategy"].str.replace(
+        r"^self_training / ", "supervised / ", regex=True
+    )
+    keys = ["dataset_name", "seed", "test_size", "full_label_reference"]
+    reference = results.loc[
+        results["label_fraction"].eq(1) & ~results["ssl_method"].eq("self_training"),
+        [*keys, "f1_macro"],
+    ].rename(columns={"f1_macro": "full_label_f1"})
+    results = results.merge(reference, how="left", on=keys, validate="many_to_one")
+    results.loc[results["full_label_f1"].isna(), "full_label_reference"] = pd.NA
+    results["f1_delta_vs_full"] = results["f1_macro"] - results["full_label_f1"]
     return results
 
 
@@ -473,9 +496,13 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 160) -> No
             if column in group
         ]
         by_dataset = group.groupby(["dataset_name", "strategy"])[
-            [*REPORT_METRICS, *metadata]
+            [*REPORT_METRICS, *metadata, "full_label_f1", "f1_delta_vs_full"]
         ].mean()
         summary = summarise(group, by_dataset, deltas)
+        references = group.groupby("strategy")["full_label_reference"].first()
+        summary["full_label_reference"] = references
+        summary["mean_full_label_f1"] = by_dataset["full_label_f1"].groupby(level="strategy").mean()
+        summary["mean_f1_delta_vs_full"] = by_dataset["f1_delta_vs_full"].groupby(level="strategy").mean()
         dataset_deltas = deltas.groupby(level="dataset_name").mean()
         if not dataset_deltas.empty:
             paired_f1_figure(
@@ -488,25 +515,26 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 160) -> No
         if len(summary) > 1:
             path = output / f"comparison_labels_{fraction}_test_{test_size}.png"
             comparison_figure(summary, dataset_deltas, fraction, test_size, path, dpi)
-            details = by_dataset[["f1_macro", *metadata]].copy()
-            scores = details["f1_macro"].round(F1_RANK_DECIMALS)
-            details["f1_rank"] = scores.groupby(level="dataset_name").rank(
-                method="min",
-                ascending=False,
+        details = by_dataset[["f1_macro", *metadata, "full_label_f1", "f1_delta_vs_full"]].copy()
+        details["full_label_reference"] = details.index.get_level_values("strategy").map(references)
+        scores = details["f1_macro"].round(F1_RANK_DECIMALS)
+        details["f1_rank"] = scores.groupby(level="dataset_name").rank(
+            method="min",
+            ascending=False,
+        )
+        details["f1_gap_to_best"] = (
+            scores.groupby(level="dataset_name").transform("max") - scores
+        )
+        details["f1_delta_vs_supervised"] = (
+            dataset_deltas.rename_axis(columns="strategy").stack()
+            if not dataset_deltas.empty
+            else np.nan
+        )
+        dataset_reports.append(
+            details.reset_index().assign(
+                label_fraction=fraction, test_size=test_size
             )
-            details["f1_gap_to_best"] = (
-                scores.groupby(level="dataset_name").transform("max") - scores
-            )
-            details["f1_delta_vs_supervised"] = (
-                dataset_deltas.rename_axis(columns="strategy").stack()
-                if not dataset_deltas.empty
-                else np.nan
-            )
-            dataset_reports.append(
-                details.reset_index().assign(
-                    label_fraction=fraction, test_size=test_size
-                )
-            )
+        )
         summaries.append(
             summary.reset_index().assign(label_fraction=fraction, test_size=test_size)
         )

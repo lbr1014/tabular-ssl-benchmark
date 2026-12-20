@@ -135,6 +135,14 @@ python scripts/analyse_results.py results/my-run
   macro F1 rank, macro F1, AUPRC (average precision), ROC-AUC, Brier, ECE and NLL.
   AUPRC and ROC-AUC use macro one-vs-rest for multiclass tasks. Means are
   computed across seeds within each dataset, then across equally weighted datasets.
+- **Fully labeled reference.** Both CSV reports identify the reference in
+  `full_label_reference`. Supervised and Self-Training runs use the same
+  supervised classifier trained with all training labels. Label Spreading
+  uses its fully labeled graph. `f1_delta_vs_full` in `dataset_comparison.csv`
+  subtracts the reference macro F1 on the same dataset, seed and test split
+  before averaging over seeds. `mean_f1_delta_vs_full` in `comparison.csv`
+  averages these differences over datasets. Multiply by 100 for percentage
+  points. Missing references leave these fields empty.
 - **SSL gain and coverage.** ΔSSL is the paired change in macro F1. Self-Training
   uses the same supervised classifier as its reference. Label Spreading uses the
   best supervised score on the same split. Coverage is the share of unlabeled
