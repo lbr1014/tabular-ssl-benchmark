@@ -135,6 +135,11 @@ python scripts/analyse_results.py results/my-run
   macro F1 rank, macro F1, AUPRC (average precision), ROC-AUC, Brier, ECE and NLL.
   AUPRC and ROC-AUC use macro one-vs-rest for multiclass tasks. Means are
   computed across seeds within each dataset, then across equally weighted datasets.
+- **Ranks.** Ties receive the average rank in both CSV reports. At 100% labels,
+  Self-Training uses the same training data as its supervised counterpart.
+  When both are present, only the supervised entry counts toward ranks, wins
+  and gaps to the best score. The corresponding Self-Training fields are
+  blank. Both scores remain available for learning curves and AULC.
 - **Fully labeled reference.** Both CSV reports identify the reference in
   `full_label_reference`. Supervised and Self-Training runs use the same
   supervised classifier trained with all training labels. Label Spreading

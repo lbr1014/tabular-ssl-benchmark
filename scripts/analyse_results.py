@@ -182,10 +182,21 @@ def paired_f1(results: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(deltas, index=scores.index)
 
 
+def ranked_scores(group: pd.DataFrame, by_dataset: pd.DataFrame) -> pd.Series:
+    """Keep one entry per classifier when no unlabeled rows remain."""
+    scores = by_dataset["f1_macro"].round(F1_RANK_DECIMALS)
+    if group["label_fraction"].eq(1).all():
+        supervised = group.loc[group["ssl_method"].eq("supervised"), "model_name"]
+        duplicate = group["ssl_method"].eq("self_training") & group["model_name"].isin(supervised)
+        excluded = group.loc[duplicate, "strategy"]
+        scores = scores[~scores.index.get_level_values("strategy").isin(excluded)]
+    return scores
+
+
 def summarise(
     results: pd.DataFrame, by_dataset: pd.DataFrame, deltas: pd.DataFrame
 ) -> pd.DataFrame:
-    f1 = by_dataset["f1_macro"].unstack()
+    f1 = by_dataset["ranked_score"].dropna().unstack()
     summary = (
         by_dataset[list(REPORT_METRICS)]
         .groupby(level="strategy")
@@ -195,11 +206,8 @@ def summarise(
     summary["median_total_time_s"] = (
         by_dataset["total_time_s"].groupby(level="strategy").median()
     )
-    summary["mean_f1_rank"] = (
-        f1.round(F1_RANK_DECIMALS).rank(axis=1, ascending=False).mean()
-    )
-    rounded = f1.round(F1_RANK_DECIMALS)
-    summary["datasets_best_f1"] = rounded.eq(rounded.max(axis=1), axis=0).sum()
+    summary["mean_f1_rank"] = by_dataset["f1_rank"].groupby(level="strategy").mean()
+    summary["datasets_best_f1"] = f1.eq(f1.max(axis=1), axis=0).sum()
     summary["datasets"] = len(f1)
     summary["seeds_per_dataset"] = results["seed"].nunique()
     summary["execution_device"] = results.groupby("strategy")[
@@ -482,6 +490,11 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 160) -> No
         by_dataset = group.groupby(["dataset_name", "strategy"])[
             [*REPORT_METRICS, *metadata, "full_label_f1", "f1_delta_vs_full"]
         ].mean()
+        scores = ranked_scores(group, by_dataset)
+        by_dataset["ranked_score"] = scores
+        by_dataset["f1_rank"] = scores.groupby(level="dataset_name").rank(
+            method="average", ascending=False
+        )
         summary = summarise(group, by_dataset, deltas)
         references = group.groupby("strategy")["full_label_reference"].first()
         summary["full_label_reference"] = references
@@ -496,16 +509,14 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 160) -> No
                 output / f"paired_f1_labels_{fraction}_test_{test_size}.png",
                 dpi,
             )
-        if len(summary) > 1:
+        ranked = summary.dropna(subset=["mean_f1_rank"])
+        if len(ranked) > 1:
             path = output / f"comparison_labels_{fraction}_test_{test_size}.png"
-            comparison_figure(summary, dataset_deltas, fraction, test_size, path, dpi)
+            paired = dataset_deltas.columns.intersection(ranked.index, sort=False)
+            comparison_figure(ranked, dataset_deltas[paired], fraction, test_size, path, dpi)
         details = by_dataset[["f1_macro", *metadata, "full_label_f1", "f1_delta_vs_full"]].copy()
         details["full_label_reference"] = details.index.get_level_values("strategy").map(references)
-        scores = details["f1_macro"].round(F1_RANK_DECIMALS)
-        details["f1_rank"] = scores.groupby(level="dataset_name").rank(
-            method="min",
-            ascending=False,
-        )
+        details["f1_rank"] = by_dataset["f1_rank"]
         details["f1_gap_to_best"] = (
             scores.groupby(level="dataset_name").transform("max") - scores
         )
