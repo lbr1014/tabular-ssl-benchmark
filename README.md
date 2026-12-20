@@ -144,12 +144,14 @@ python scripts/analyse_results.py results/my-run
   averages these differences over datasets. Multiply by 100 for percentage
   points. Missing references leave these fields empty.
 - **SSL gain and coverage.** ΔSSL is the paired change in macro F1. Self-Training
-  uses the same supervised classifier as its reference. Label Spreading uses the
-  best supervised score on the same split. Coverage is the share of unlabeled
+  uses the same supervised classifier at the same label fraction. Label
+  Spreading has no matching supervised classifier in this benchmark, so its
+  same-budget gain is undefined. Use its fully labeled graph reference to
+  measure the effect of reducing labels. Coverage is the share of unlabeled
   training rows accepted as pseudo-labels or reached by label propagation.
   Coverage is undefined for supervised runs and fully labeled training splits.
   `paired_f1_labels_*_test_*.png` shows each dataset's mean paired change and
-  the equally weighted mean across datasets for each SSL strategy.
+  the equally weighted mean across datasets for each paired Self-Training strategy.
   Runs with multiple label fractions also produce a curve and
   `learning_curve_auc.csv`. AULC is the trapezoidal area under the macro F1 curve
   divided by the span of the tested label fractions.
