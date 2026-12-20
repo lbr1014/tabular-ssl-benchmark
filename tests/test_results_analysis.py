@@ -36,6 +36,12 @@ def test_analysis_reports_full_evaluation_and_checks_fingerprints(
     )
     script = Path(__file__).resolve().parents[1] / "scripts" / "analyse_results.py"
     analysis = run_path(str(script))
+    # String inference can turn JSON null into NaN for standalone methods.
+    if hasattr(pd.options, "future") and hasattr(pd.options.future, "infer_string"):
+        with pd.option_context("future.infer_string", True):
+            inferred = analysis["load_run"](tmp_path)
+        standalone = inferred.loc[inferred["model_name"].isna(), "strategy"]
+        assert standalone.tolist() == ["label_spreading", "label_spreading"]
     analysis["analyse_run"](tmp_path, dpi=50)
 
     comparison = pd.read_csv(tmp_path / "comparison.csv")

@@ -138,7 +138,7 @@ def load_run(run_dir: Path) -> pd.DataFrame:
     results = pd.DataFrame.from_records(records)
     if not np.isfinite(results[METRICS].to_numpy(dtype=float)).all():
         raise ValueError("Results contain missing or non-finite metrics.")
-    results["strategy"] = results["ssl_method"] + results["model_name"].map(
+    results["strategy"] = results["ssl_method"] + results["model_name"].fillna("").map(
         lambda model: f" / {model}" if model else ""
     )
     results["total_time_s"] = results["fit_time"] + results["predict_time"]
