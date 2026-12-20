@@ -150,6 +150,12 @@ def test_full_budget_rankings_keep_curve_endpoints(tmp_path, monkeypatch):
         assert full.loc["self_training / rf", column] == 2.5
         assert sorted(report.loc[report.label_fraction.eq(0.5), column]) == [1.5, 1.5, 3.5, 3.5]
     assert pd.isna(full.loc["self_training / lr", "f1_gap_to_best"])
+    pairs = pd.read_csv(tmp_path / "pairwise_f1.csv")
+    assert pairs.groupby("label_fraction").size().to_dict() == {0.5: 12, 1.0: 6}
+    assert pairs["strategy"].ne(pairs["reference"]).all()
+    full_pairs = pairs.loc[pairs.label_fraction.eq(1)]
+    assert not full_pairs[["strategy", "reference"]].eq("self_training / lr").any().any()
+    assert pairs[["wins", "ties", "losses"]].sum(axis=1).eq(1).all()
     auc = pd.read_csv(tmp_path / "learning_curve_auc.csv").set_index("strategy")
     assert auc.loc["self_training / lr", "aulc_f1"] == pytest.approx(0.9)
 

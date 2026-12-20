@@ -3,7 +3,23 @@
 import pandas as pd
 import pytest
 
-from analysis.comparisons import add_tabpfn_reference
+from analysis.comparisons import add_tabpfn_reference, pairwise_f1
+
+
+def test_pairwise_f1_counts_shared_datasets_in_both_directions():
+    scores = pd.DataFrame(
+        {
+            "A": [0.8, 0.6, 0.4, 0.7, 0.9],
+            "B": [0.7, 0.5, 0.4 + 1e-11, 0.8, None],
+        }
+    )
+    pairs = pairwise_f1(scores).set_index(["strategy", "reference"])
+    assert len(pairs) == 2
+    counts = ["datasets", "wins", "ties", "losses"]
+    assert pairs.loc[("A", "B"), counts].tolist() == [4, 2, 1, 1]
+    assert pairs.loc[("B", "A"), counts].tolist() == [4, 1, 1, 2]
+    assert pairs.loc[("A", "B"), "mean_f1_delta"] == pytest.approx(0.025)
+    assert pairwise_f1(scores[["A"]]).empty
 
 
 def test_tabpfn_pairs_only_matching_supervised_scores():
