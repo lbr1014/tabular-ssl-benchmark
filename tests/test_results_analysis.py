@@ -86,6 +86,13 @@ def test_analysis_reports_full_evaluation_and_checks_fingerprints(
     rows = [
         json.loads(line) for line in results.read_text(encoding="utf-8").splitlines()
     ]
+    trained = next(row for row in rows if row["ssl_method"] == "self_training")
+    original = trained["ssl_params"].copy()
+    trained["ssl_params"]["confidence_threshold"] = 0.123
+    results.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+    with pytest.raises(ValueError, match="Mismatched SSL parameters"):
+        analysis["load_run"](tmp_path)
+    trained["ssl_params"] = original
     for row in rows:
         if row["label_fraction"] == 0.6:
             row["split_sha256"]["test"] = "0" * 64
@@ -97,6 +104,14 @@ def test_analysis_reports_full_evaluation_and_checks_fingerprints(
     results.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
     with pytest.raises(ValueError, match="Incomplete split fingerprints"):
         analysis["load_run"](tmp_path)
+
+
+def test_execution_devices_preserve_cpu_fallback():
+    script = Path(__file__).resolve().parents[1] / "scripts" / "analyse_results.py"
+    devices = run_path(str(script))["execution_devices"]
+    assert devices(pd.Series(["cuda:0", "cpu", "cuda:0"])) == "cpu, cuda:0"
+    assert devices(pd.Series(["cpu", "cpu"])) == "cpu"
+    assert devices(pd.Series([pd.NA])) is None
 
 
 def test_full_budget_rankings_keep_curve_endpoints(tmp_path, monkeypatch):

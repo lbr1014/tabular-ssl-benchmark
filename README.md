@@ -160,7 +160,9 @@ python scripts/analyse_results.py results/my-run
   Runs with multiple label fractions also produce a curve and
   `learning_curve_auc.csv`. AULC is the trapezoidal area under the macro F1 curve
   divided by the span of the tested label fractions.
-- **Efficiency.** The report includes fit and prediction time, sampled peak
+- **Efficiency.** `execution_device` lists all recorded devices for the strategy
+  at each label fraction. If CUDA falls back to CPU, the reported times may
+  combine devices. The report includes fit and prediction time, sampled peak
   process RAM (RSS), and peak memory allocated by PyTorch on CUDA.
   GPU memory is blank for CPU runs.
 - **Meta-analysis.** The comparison figure combines ranking, runtime, and

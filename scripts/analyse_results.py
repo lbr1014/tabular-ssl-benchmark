@@ -80,15 +80,17 @@ def load_run(run_dir: Path) -> pd.DataFrame:
             seed=spec.seed,
             test_size=spec.test_size,
         )
-        expected[experiment.experiment_id] = spec
+        expected[experiment.experiment_id] = (spec, experiment.ssl_params)
     seen = set()
     partitions = {}
     test_partitions = {}
     for record in records:
         experiment_id = record["experiment_id"]
-        spec = expected.get(experiment_id)
-        if experiment_id in seen or spec is None:
+        if experiment_id in seen or experiment_id not in expected:
             raise ValueError(f"Duplicate or unexpected experiment: {experiment_id}")
+        spec, expected_params = expected[experiment_id]
+        if record.get("ssl_params") != expected_params:
+            raise ValueError(f"Mismatched SSL parameters: {experiment_id}")
         seen.add(experiment_id)
         observed = (
             *(record[key] for key in PAIR),
@@ -193,6 +195,12 @@ def ranked_scores(group: pd.DataFrame, by_dataset: pd.DataFrame) -> pd.Series:
     return scores
 
 
+def execution_devices(devices: pd.Series) -> str | None:
+    """Keep CPU fallbacks visible when combining runs across seeds and datasets."""
+    names = sorted(devices.dropna().unique())
+    return ", ".join(names) or None
+
+
 def summarise(
     results: pd.DataFrame, by_dataset: pd.DataFrame, deltas: pd.DataFrame
 ) -> pd.DataFrame:
@@ -212,7 +220,7 @@ def summarise(
     summary["seeds_per_dataset"] = results["seed"].nunique()
     summary["execution_device"] = results.groupby("strategy")[
         "execution_device"
-    ].first()
+    ].agg(execution_devices)
     if not deltas.empty:
         by_dataset_delta = deltas.groupby(level="dataset_name")
         means = by_dataset_delta.mean()
