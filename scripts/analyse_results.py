@@ -12,6 +12,7 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 from matplotlib.ticker import FixedLocator, FuncFormatter, MaxNLocator, PercentFormatter
 
+from analysis.comparisons import PAIR, add_tabpfn_reference
 from analysis.validation import validate_run_metadata
 from benchmark.experiment import ExperimentConfig
 from config.matrix import generate_experiment_matrix
@@ -19,7 +20,6 @@ from config.models import BenchmarkConfig, DatasetConfig, SSLMethodConfig
 from ssl_methods.factory import create_ssl_method
 
 
-PAIR = ["dataset_name", "label_fraction", "seed", "test_size"]
 SETTINGS = ["label_fraction", "test_size"]
 METRICS = [
     "accuracy",
@@ -485,7 +485,7 @@ def label_curve(summary, aulc, test_size, path, dpi):
 
 
 def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 160) -> None:
-    results = load_run(run_dir)
+    results = add_tabpfn_reference(load_run(run_dir))
     output = output if output is not None else run_dir
     output.mkdir(parents=True, exist_ok=True)
     summaries = []
@@ -497,8 +497,11 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 160) -> No
             for column in ("n_train", "n_classes", "minority_class_share")
             if column in group
         ]
+        references_metrics = [
+            "full_label_f1", "f1_delta_vs_full", "tabpfn_f1", "f1_delta_vs_tabpfn"
+        ]
         by_dataset = group.groupby(["dataset_name", "strategy"])[
-            [*REPORT_METRICS, *metadata, "full_label_f1", "f1_delta_vs_full"]
+            [*REPORT_METRICS, *metadata, *references_metrics]
         ].mean()
         scores = ranked_scores(group, by_dataset)
         by_dataset["ranked_score"] = scores
@@ -508,8 +511,8 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 160) -> No
         summary = summarise(group, by_dataset, deltas)
         references = group.groupby("strategy")["full_label_reference"].first()
         summary["full_label_reference"] = references
-        summary["mean_full_label_f1"] = by_dataset["full_label_f1"].groupby(level="strategy").mean()
-        summary["mean_f1_delta_vs_full"] = by_dataset["f1_delta_vs_full"].groupby(level="strategy").mean()
+        for metric in references_metrics:
+            summary[f"mean_{metric}"] = by_dataset[metric].groupby(level="strategy").mean()
         dataset_deltas = deltas.groupby(level="dataset_name").mean()
         if not dataset_deltas.empty:
             paired_f1_figure(
@@ -524,7 +527,7 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 160) -> No
             path = output / f"comparison_labels_{fraction}_test_{test_size}.png"
             paired = dataset_deltas.columns.intersection(ranked.index, sort=False)
             comparison_figure(ranked, dataset_deltas[paired], fraction, test_size, path, dpi)
-        details = by_dataset[["f1_macro", *metadata, "full_label_f1", "f1_delta_vs_full"]].copy()
+        details = by_dataset[["f1_macro", *metadata, *references_metrics]].copy()
         details["full_label_reference"] = details.index.get_level_values("strategy").map(references)
         details["f1_rank"] = by_dataset["f1_rank"]
         details["f1_gap_to_best"] = (
