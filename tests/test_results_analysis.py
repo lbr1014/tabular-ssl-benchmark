@@ -61,6 +61,7 @@ def test_analysis_reports_full_evaluation_and_checks_fingerprints(
     assert ssl["mean_ssl_coverage"].between(0, 1).all()
     assert ssl["mean_f1_delta_vs_supervised"].notna().all()
     assert comparison["mean_peak_gpu_bytes"].isna().all()
+    assert comparison["mean_f1_delta_vs_full"].isna().all()
 
     expected_aulc = comparison.groupby("strategy")["mean_f1_macro"].mean()
     aulc = pd.read_csv(tmp_path / "learning_curve_auc.csv").set_index("strategy")
@@ -74,7 +75,31 @@ def test_analysis_reports_full_evaluation_and_checks_fingerprints(
         json.loads(line) for line in results.read_text(encoding="utf-8").splitlines()
     ]
     for row in rows:
+        if row["label_fraction"] == 0.6:
+            row["split_sha256"]["test"] = "0" * 64
+    results.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+    with pytest.raises(ValueError, match="across fractions"):
+        analysis["load_run"](tmp_path)
+    for row in rows:
         row["split_sha256"] = dict.fromkeys(("labeled", "unlabeled", "test"))
     results.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
     with pytest.raises(ValueError, match="Incomplete split fingerprints"):
         analysis["load_run"](tmp_path)
+
+
+def test_full_reference_pairs_seeds_and_uses_fully_labeled_graph():
+    script = Path(__file__).resolve().parents[1] / "scripts" / "analyse_results.py"
+    pair = run_path(str(script))["add_full_label_reference"]
+    rows = pd.DataFrame([
+        ("supervised / lr", 1, 1.0, 0.9),
+        ("supervised / lr", 2, 1.0, 0.7),
+        ("self_training / lr", 2, 0.1, 0.6),
+        ("label_spreading", 1, 1.0, 0.8),
+        ("label_spreading", 1, 0.1, 0.5),
+        ("self_training / rf", 1, 0.1, 0.4),
+    ], columns=["strategy", "seed", "label_fraction", "f1_macro"])
+    rows["ssl_method"] = rows.strategy.str.split(" / ").str[0]
+    result = pair(rows.assign(dataset_name="sample", test_size=0.2))
+    assert result.loc[2, "f1_delta_vs_full"] == pytest.approx(-0.1)
+    assert result.loc[4, "f1_delta_vs_full"] == pytest.approx(-0.3)
+    assert pd.isna(result.loc[5, "f1_delta_vs_full"])
