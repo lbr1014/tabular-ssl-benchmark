@@ -72,11 +72,13 @@ def test_analysis_reports_full_evaluation_and_checks_fingerprints(
     assert graph[["ssl_reference", "mean_f1_delta_vs_supervised", "datasets_improved"]].isna().all().all()
     assert comparison["mean_peak_gpu_bytes"].isna().all()
     assert comparison["mean_f1_delta_vs_full"].isna().all()
+    assert comparison["mean_f1_delta_vs_tabpfn"].isna().all()
 
     expected_aulc = comparison.groupby("strategy")["mean_f1_macro"].mean()
     aulc = pd.read_csv(tmp_path / "learning_curve_auc.csv").set_index("strategy")
     assert aulc["aulc_f1"].to_dict() == pytest.approx(expected_aulc.to_dict())
     details = pd.read_csv(tmp_path / "dataset_comparison.csv")
+    assert details["tabpfn_f1"].isna().all()
     graph_details = details[details["strategy"].eq("label_spreading")]
     assert graph_details["f1_delta_vs_supervised"].isna().all()
     assert details["f1_gap_to_best"].ge(0).all()
