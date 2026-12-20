@@ -99,6 +99,44 @@ def test_analysis_reports_full_evaluation_and_checks_fingerprints(
         analysis["load_run"](tmp_path)
 
 
+def test_full_budget_rankings_keep_curve_endpoints(tmp_path, monkeypatch):
+    script = Path(__file__).resolve().parents[1] / "scripts" / "analyse_results.py"
+    analysis = run_path(str(script))
+    rows = []
+    for fraction in (0.5, 1.0):
+        for method, model, score in [
+            ("supervised", "lr", 0.9),
+            ("self_training", "lr", 0.9),
+            ("label_spreading", None, 0.8),
+            ("self_training", "rf", 0.8),
+        ]:
+            rows.append(dict(
+                dataset_name="sample", seed=1, test_size=0.2, label_fraction=fraction,
+                ssl_method=method, model_name=model, execution_device="cpu",
+                strategy=f"{method} / {model}" if model else method,
+                **{metric: score for metric in analysis["REPORT_METRICS"]},
+            ))
+    data = analysis["add_full_label_reference"](pd.DataFrame(rows))
+    analyse = analysis["analyse_run"]
+    monkeypatch.setitem(analyse.__globals__, "load_run", lambda _: data)
+    monkeypatch.setitem(analyse.__globals__, "save_figure", lambda *args: None)
+    analyse(tmp_path)
+    for filename, column in [
+        ("comparison.csv", "mean_f1_rank"),
+        ("dataset_comparison.csv", "f1_rank"),
+    ]:
+        report = pd.read_csv(tmp_path / filename)
+        full = report[report.label_fraction.eq(1)].set_index("strategy")
+        assert pd.isna(full.loc["self_training / lr", column])
+        assert full.loc["supervised / lr", column] == 1
+        assert full.loc["label_spreading", column] == 2.5
+        assert full.loc["self_training / rf", column] == 2.5
+        assert sorted(report.loc[report.label_fraction.eq(0.5), column]) == [1.5, 1.5, 3.5, 3.5]
+    assert pd.isna(full.loc["self_training / lr", "f1_gap_to_best"])
+    auc = pd.read_csv(tmp_path / "learning_curve_auc.csv").set_index("strategy")
+    assert auc.loc["self_training / lr", "aulc_f1"] == pytest.approx(0.9)
+
+
 def test_full_reference_pairs_seeds_and_uses_fully_labeled_graph():
     script = Path(__file__).resolve().parents[1] / "scripts" / "analyse_results.py"
     pair = run_path(str(script))["add_full_label_reference"]
