@@ -12,6 +12,7 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 from matplotlib.ticker import FixedLocator, FuncFormatter, MaxNLocator, PercentFormatter
 
+from analysis.validation import validate_run_metadata
 from benchmark.experiment import ExperimentConfig
 from config.matrix import generate_experiment_matrix
 from config.models import BenchmarkConfig, DatasetConfig, SSLMethodConfig
@@ -137,6 +138,7 @@ def load_run(run_dir: Path) -> pd.DataFrame:
     if metadata["n_experiments"] != len(records):
         raise ValueError("Metadata experiment count does not match results.")
 
+    validate_run_metadata(records)
     results = pd.DataFrame.from_records(records)
     if not np.isfinite(results[METRICS].to_numpy(dtype=float)).all():
         raise ValueError("Results contain missing or non-finite metrics.")
