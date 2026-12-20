@@ -26,6 +26,7 @@ def test_analysis_reports_full_evaluation_and_checks_fingerprints(
             ssl_methods=(
                 SSLMethodConfig(name="supervised"),
                 SSLMethodConfig(name="self_training"),
+                SSLMethodConfig(name="label_spreading", requires_base_model=False),
             ),
             label_fractions=(0.2, 0.6),
             seeds=(42,),
@@ -60,6 +61,9 @@ def test_analysis_reports_full_evaluation_and_checks_fingerprints(
     ssl = comparison[comparison["strategy"].str.startswith("self_training")]
     assert ssl["mean_ssl_coverage"].between(0, 1).all()
     assert ssl["mean_f1_delta_vs_supervised"].notna().all()
+    graph = comparison[comparison["strategy"].eq("label_spreading")]
+    assert len(graph) == 2
+    assert graph[["ssl_reference", "mean_f1_delta_vs_supervised", "datasets_improved"]].isna().all().all()
     assert comparison["mean_peak_gpu_bytes"].isna().all()
     assert comparison["mean_f1_delta_vs_full"].isna().all()
 
@@ -67,6 +71,8 @@ def test_analysis_reports_full_evaluation_and_checks_fingerprints(
     aulc = pd.read_csv(tmp_path / "learning_curve_auc.csv").set_index("strategy")
     assert aulc["aulc_f1"].to_dict() == pytest.approx(expected_aulc.to_dict())
     details = pd.read_csv(tmp_path / "dataset_comparison.csv")
+    graph_details = details[details["strategy"].eq("label_spreading")]
+    assert graph_details["f1_delta_vs_supervised"].isna().all()
     assert details["f1_gap_to_best"].ge(0).all()
     assert details["minority_class_share"].eq(0.5).all()
 

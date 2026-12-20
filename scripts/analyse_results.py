@@ -169,21 +169,16 @@ def add_full_label_reference(results: pd.DataFrame) -> pd.DataFrame:
 
 
 def paired_f1(results: pd.DataFrame) -> pd.DataFrame:
-    """Compare SSL with a supervised reference on each split."""
+    """Compare Self-Training with its supervised classifier at the same budget."""
     split = ["dataset_name", "seed"]
     scores = results.pivot(index=split, columns="strategy", values="f1_macro")
     deltas = {}
-    supervised = results.loc[
-        results["ssl_method"].eq("supervised"), "strategy"
-    ].unique()
     for row in (
         results[["strategy", "ssl_method", "model_name"]].drop_duplicates().itertuples()
     ):
         baseline = f"supervised / {row.model_name}"
         if row.ssl_method == "self_training" and baseline in scores:
             deltas[row.strategy] = scores[row.strategy] - scores[baseline]
-        elif row.ssl_method == "label_spreading" and len(supervised):
-            deltas[row.strategy] = scores[row.strategy] - scores[supervised].max(axis=1)
     return pd.DataFrame(deltas, index=scores.index)
 
 
@@ -213,14 +208,9 @@ def summarise(
     if not deltas.empty:
         by_dataset_delta = deltas.groupby(level="dataset_name")
         means = by_dataset_delta.mean()
-        summary["ssl_reference"] = [
-            {
-                "self_training": "same supervised classifier",
-                "label_spreading": "best supervised score per split",
-            }.get(name.split(" / ")[0])
-            for name in summary.index
-        ]
-        summary.loc[~summary.index.isin(means.columns), "ssl_reference"] = None
+        summary["ssl_reference"] = pd.Series(
+            "same supervised classifier", index=means.columns
+        )
         summary["mean_f1_delta_vs_supervised"] = means.mean()
         summary["mean_within_dataset_delta_std"] = by_dataset_delta.std().mean()
         summary["datasets_improved"] = (means > TIE_TOLERANCE).sum()
@@ -267,19 +257,13 @@ def paired_f1_figure(dataset_deltas, fraction, test_size, path, dpi):
     mean_position = len(changes) + 0.35
     limit = max(changes.abs().max().max() * 1.12, 0.1)
     for ax, (strategy, values) in zip(axes[0], changes.items()):
-        _, _, model = strategy.partition(" / ")
-        reference = (
-            "vs. the same model, supervised"
-            if model
-            else "vs. best supervised per split"
-        )
         ax.set_title(
             strategy_label(strategy, "\n"), fontsize=10, fontweight="bold", pad=23
         )
         ax.text(
             0.5,
             1.025,
-            reference,
+            "vs. same classifier, same label budget",
             transform=ax.transAxes,
             ha="center",
             va="bottom",
@@ -329,7 +313,7 @@ def paired_f1_figure(dataset_deltas, fraction, test_size, path, dpi):
     note = "Points: datasets · Diamonds: mean"
     if len(changes) > 1:
         note += " · Bars: range of means after omitting one dataset at a time"
-    fig.supxlabel(f"SSL minus supervised (percentage points)\n{note}", fontsize=9)
+    fig.supxlabel(f"Self-Training minus supervised (percentage points)\n{note}", fontsize=9)
     save_figure(fig, path, dpi)
 
 
