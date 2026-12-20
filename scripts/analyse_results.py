@@ -12,7 +12,7 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 from matplotlib.ticker import FixedLocator, FuncFormatter, MaxNLocator, PercentFormatter
 
-from analysis.comparisons import PAIR, add_tabpfn_reference
+from analysis.comparisons import PAIR, TIE_TOLERANCE, add_tabpfn_reference, pairwise_f1
 from analysis.validation import validate_run_metadata
 from benchmark.experiment import ExperimentConfig
 from config.matrix import generate_experiment_matrix
@@ -33,7 +33,6 @@ METRICS = [
     "predict_time",
 ]
 F1_RANK_DECIMALS = 10
-TIE_TOLERANCE = 1e-10
 REPORT_METRICS = {
     "f1_macro": "mean_f1_macro",
     "auprc": "mean_auprc",
@@ -490,6 +489,7 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 160) -> No
     output.mkdir(parents=True, exist_ok=True)
     summaries = []
     dataset_reports = []
+    pairwise_reports = []
     for (fraction, test_size), group in results.groupby(SETTINGS):
         deltas = paired_f1(group)
         metadata = [
@@ -523,6 +523,10 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 160) -> No
                 dpi,
             )
         ranked = summary.dropna(subset=["mean_f1_rank"])
+        eligible = by_dataset["f1_macro"].unstack().loc[:, ranked.index]
+        pairwise_reports.append(
+            pairwise_f1(eligible).assign(label_fraction=fraction, test_size=test_size)
+        )
         if len(ranked) > 1:
             path = output / f"comparison_labels_{fraction}_test_{test_size}.png"
             paired = dataset_deltas.columns.intersection(ranked.index, sort=False)
@@ -565,6 +569,9 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 160) -> No
             output / "dataset_comparison.csv",
             index=False,
         )
+    pd.concat(pairwise_reports, ignore_index=True).to_csv(
+        output / "pairwise_f1.csv", index=False
+    )
     curve_summaries = []
     for test_size, group in comparison.groupby("test_size"):
         if group["label_fraction"].nunique() > 1:
