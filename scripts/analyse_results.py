@@ -8,11 +8,11 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from analysis.comparisons import PAIR, TIE_TOLERANCE, add_tabpfn_reference, pairwise_f1
+from analysis.comparisons import PAIR, add_tabpfn_reference, pairwise_f1
 from analysis.figures import (
     comparison_figure, label_curve, paired_f1_figure, save_figure, tabpfn_figure,
 )
-from analysis.statistics import friedman_test
+from analysis.statistics import TIE_TOLERANCE, add_holm, friedman_test, wilcoxon_pairs
 from analysis.validation import validate_run_metadata
 from benchmark.experiment import ExperimentConfig
 from config.matrix import generate_experiment_matrix
@@ -246,6 +246,7 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 300) -> No
     dataset_reports = []
     pairwise_reports = []
     friedman_reports = []
+    wilcoxon_reports = []
     for (fraction, test_size), group in results.groupby(SETTINGS):
         deltas = paired_f1(group)
         metadata = [
@@ -283,6 +284,9 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 300) -> No
             )
         ranked = summary.dropna(subset=["mean_f1_rank"])
         eligible = by_dataset["f1_macro"].unstack().loc[:, ranked.index]
+        wilcoxon_reports.append(
+            wilcoxon_pairs(eligible).assign(label_fraction=fraction, test_size=test_size)
+        )
         pairwise_reports.append(
             pairwise_f1(eligible).assign(label_fraction=fraction, test_size=test_size)
         )
@@ -327,7 +331,11 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 300) -> No
             output / "dataset_comparison.csv",
             index=False,
         )
-    pd.DataFrame(friedman_reports).to_csv(output / "friedman_f1.csv", index=False)
+    add_holm(pd.DataFrame(friedman_reports)).to_csv(output / "friedman_f1.csv", index=False)
+    # Also control all pairwise claims across budgets, separately from Friedman.
+    add_holm(pd.concat(wilcoxon_reports, ignore_index=True), "_all").to_csv(
+        output / "wilcoxon_f1.csv", index=False
+    )
     pairs = pd.concat(pairwise_reports, ignore_index=True)
     for test_size, subset in pairs.groupby("test_size"):
         forest = tabpfn_figure(subset, test_size)
