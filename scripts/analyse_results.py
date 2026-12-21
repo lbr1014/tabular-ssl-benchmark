@@ -13,6 +13,7 @@ from matplotlib.figure import Figure
 from matplotlib.ticker import FixedLocator, FuncFormatter, MaxNLocator, PercentFormatter
 
 from analysis.comparisons import PAIR, TIE_TOLERANCE, add_tabpfn_reference, pairwise_f1
+from analysis.statistics import friedman_test
 from analysis.validation import validate_run_metadata
 from benchmark.experiment import ExperimentConfig
 from config.matrix import generate_experiment_matrix
@@ -490,6 +491,7 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 160) -> No
     summaries = []
     dataset_reports = []
     pairwise_reports = []
+    friedman_reports = []
     for (fraction, test_size), group in results.groupby(SETTINGS):
         deltas = paired_f1(group)
         metadata = [
@@ -504,6 +506,11 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 160) -> No
             [*REPORT_METRICS, *metadata, *references_metrics]
         ].mean()
         scores = ranked_scores(group, by_dataset)
+        friedman_reports.append({
+            "label_fraction": fraction,
+            "test_size": test_size,
+            **friedman_test(scores.unstack()),
+        })
         by_dataset["ranked_score"] = scores
         by_dataset["f1_rank"] = scores.groupby(level="dataset_name").rank(
             method="average", ascending=False
@@ -569,6 +576,7 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 160) -> No
             output / "dataset_comparison.csv",
             index=False,
         )
+    pd.DataFrame(friedman_reports).to_csv(output / "friedman_f1.csv", index=False)
     pd.concat(pairwise_reports, ignore_index=True).to_csv(
         output / "pairwise_f1.csv", index=False
     )
