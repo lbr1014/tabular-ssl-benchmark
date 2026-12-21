@@ -4,7 +4,28 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from analysis.statistics import paired_bootstrap_ci
+from analysis.statistics import friedman_test, paired_bootstrap_ci
+
+
+def test_friedman_ties_and_permutation_probability():
+    # With one tied pair in each block, the two winners coincide with probability 1/3.
+    scores = pd.DataFrame([[3, 1, 1], [4, 2, 2]])
+    report = friedman_test(scores)
+    assert report["statistic"] == pytest.approx(4)
+    assert report["p_value"] == pytest.approx(1 / 3, abs=0.01)
+    assert report == friedman_test(scores.iloc[::-1, ::-1])
+    balanced = pd.DataFrame([[1, 2, 3], [3, 2, 1]])
+    assert friedman_test(balanced)["p_value"] == 1
+
+
+def test_friedman_unavailable_or_incomplete_blocks():
+    scores = pd.DataFrame([[1, 1, 1], [2, 2, 2]])
+    assert friedman_test(scores)["status"] == "all_tied"
+    assert friedman_test(scores.iloc[:, :2])["status"] == "insufficient_data"
+    with pytest.raises(ValueError, match="complete"):
+        friedman_test(scores.replace(2, np.nan))
+    with pytest.raises(ValueError, match="unique"):
+        friedman_test(pd.concat([scores, scores]))
 
 
 def test_bootstrap_resamples_paired_differences():

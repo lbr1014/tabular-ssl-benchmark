@@ -151,6 +151,10 @@ def test_full_budget_rankings_keep_curve_endpoints(tmp_path, monkeypatch):
         assert sorted(report.loc[report.label_fraction.eq(0.5), column]) == [1.5, 1.5, 3.5, 3.5]
     assert pd.isna(full.loc["self_training / lr", "f1_gap_to_best"])
     pairs = pd.read_csv(tmp_path / "pairwise_f1.csv")
+    friedman = pd.read_csv(tmp_path / "friedman_f1.csv")
+    assert friedman["strategies"].tolist() == [4, 3]
+    assert friedman["status"].eq("insufficient_data").all()
+    assert friedman["p_value"].isna().all()
     assert pairs[["mean_f1_delta_ci95_low", "mean_f1_delta_ci95_high"]].isna().all().all()
     assert pairs.groupby("label_fraction").size().to_dict() == {0.5: 12, 1.0: 6}
     assert pairs["strategy"].ne(pairs["reference"]).all()
