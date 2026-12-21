@@ -73,6 +73,10 @@ def test_analysis_reports_full_evaluation_and_checks_fingerprints(
     assert comparison["mean_peak_gpu_bytes"].isna().all()
     assert comparison["mean_f1_delta_vs_full"].isna().all()
     assert comparison["mean_f1_delta_vs_tabpfn"].isna().all()
+    efficiency = pd.read_csv(tmp_path / "label_efficiency.csv")
+    assert efficiency["datasets_with_reference"].eq(0).all()
+    assert efficiency["mean_retention_pct"].isna().all()
+    assert efficiency["mean_retention_vs_tabpfn_pct"].isna().all()
 
     expected_aulc = comparison.groupby("strategy")["mean_f1_macro"].mean()
     aulc = pd.read_csv(tmp_path / "learning_curve_auc.csv").set_index("strategy")
@@ -150,6 +154,10 @@ def test_full_budget_rankings_keep_curve_endpoints(tmp_path, monkeypatch):
         assert full.loc["self_training / rf", column] == 2.5
         assert sorted(report.loc[report.label_fraction.eq(0.5), column]) == [1.5, 1.5, 3.5, 3.5]
     assert pd.isna(full.loc["self_training / lr", "f1_gap_to_best"])
+    retention = pd.read_csv(tmp_path / "label_efficiency_by_dataset.csv")
+    lr = retention[retention.strategy.eq("self_training / lr")]
+    assert lr.full_label_reference.eq("supervised / lr").all()
+    assert lr.retention_pct.tolist() == pytest.approx([100, 100])
     pairs = pd.read_csv(tmp_path / "pairwise_f1.csv")
     friedman = pd.read_csv(tmp_path / "friedman_f1.csv")
     assert friedman["strategies"].tolist() == [4, 3]
