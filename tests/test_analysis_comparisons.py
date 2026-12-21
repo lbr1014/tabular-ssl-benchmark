@@ -19,6 +19,9 @@ def test_pairwise_f1_counts_shared_datasets_in_both_directions():
     assert pairs.loc[("A", "B"), counts].tolist() == [4, 2, 1, 1]
     assert pairs.loc[("B", "A"), counts].tolist() == [4, 1, 1, 2]
     assert pairs.loc[("A", "B"), "mean_f1_delta"] == pytest.approx(0.025)
+    assert pairs.loc[("A", "B"), "mean_f1_delta_ci95_low"] == pytest.approx(
+        -pairs.loc[("B", "A"), "mean_f1_delta_ci95_high"]
+    )
     assert pairwise_f1(scores[["A"]]).empty
 
 
