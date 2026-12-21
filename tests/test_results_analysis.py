@@ -155,6 +155,12 @@ def test_full_budget_rankings_keep_curve_endpoints(tmp_path, monkeypatch):
     assert friedman["strategies"].tolist() == [4, 3]
     assert friedman["status"].eq("insufficient_data").all()
     assert friedman["p_value"].isna().all()
+    assert friedman["p_holm"].isna().all()
+    assert friedman["holm_family_size"].eq(2).all()
+    signed = pd.read_csv(tmp_path / "wilcoxon_f1.csv")
+    assert signed.groupby("label_fraction").size().to_dict() == {0.5: 6, 1.0: 3}
+    assert signed["holm_family_size_all"].eq(9).all()
+    assert signed["reject_holm_all"].isna().all()
     assert pairs[["mean_f1_delta_ci95_low", "mean_f1_delta_ci95_high"]].isna().all().all()
     assert pairs.groupby("label_fraction").size().to_dict() == {0.5: 12, 1.0: 6}
     assert pairs["strategy"].ne(pairs["reference"]).all()
