@@ -77,6 +77,9 @@ def test_analysis_reports_full_evaluation_and_checks_fingerprints(
     assert efficiency["datasets_with_reference"].eq(0).all()
     assert efficiency["mean_retention_pct"].isna().all()
     assert efficiency["mean_retention_vs_tabpfn_pct"].isna().all()
+    savings = pd.read_csv(tmp_path / "label_savings.csv")
+    assert savings.datasets_with_reference.eq(0).all()
+    assert savings.mean_savings_pct_reached.isna().all()
 
     expected_aulc = comparison.groupby("strategy")["mean_f1_macro"].mean()
     aulc = pd.read_csv(tmp_path / "learning_curve_auc.csv").set_index("strategy")
@@ -133,6 +136,7 @@ def test_full_budget_rankings_keep_curve_endpoints(tmp_path, monkeypatch):
         ]:
             rows.append(dict(
                 dataset_name="sample", seed=1, test_size=0.2, label_fraction=fraction,
+                n_train=20, n_labeled=int(20 * fraction),
                 ssl_method=method, model_name=model, execution_device="cpu",
                 strategy=f"{method} / {model}" if model else method,
                 **{metric: score for metric in analysis["REPORT_METRICS"]},
@@ -158,6 +162,9 @@ def test_full_budget_rankings_keep_curve_endpoints(tmp_path, monkeypatch):
     lr = retention[retention.strategy.eq("self_training / lr")]
     assert lr.full_label_reference.eq("supervised / lr").all()
     assert lr.retention_pct.tolist() == pytest.approx([100, 100])
+    thresholds = pd.read_csv(tmp_path / "label_thresholds_by_dataset.csv")
+    assert thresholds.loc[thresholds.strategy.eq("self_training / lr") &
+                          thresholds.reference.eq("own"), "labels_needed"].tolist() == [10]*3
     pairs = pd.read_csv(tmp_path / "pairwise_f1.csv")
     friedman = pd.read_csv(tmp_path / "friedman_f1.csv")
     assert friedman["strategies"].tolist() == [4, 3]
