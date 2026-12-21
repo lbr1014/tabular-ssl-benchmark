@@ -4,10 +4,9 @@ from itertools import permutations
 
 import pandas as pd
 
-from analysis.statistics import paired_bootstrap_ci
+from analysis.statistics import TIE_TOLERANCE, paired_bootstrap_ci
 
 PAIR = ["dataset_name", "label_fraction", "seed", "test_size"]
-TIE_TOLERANCE = 1e-10
 
 
 def pairwise_f1(scores: pd.DataFrame) -> pd.DataFrame:
