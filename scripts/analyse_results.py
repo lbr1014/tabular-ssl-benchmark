@@ -12,6 +12,7 @@ from analysis.comparisons import PAIR, add_tabpfn_reference, pairwise_f1
 from analysis.figures import (
     comparison_figure, label_curve, paired_f1_figure, save_figure, tabpfn_figure,
 )
+from analysis.label_efficiency import retention_reports
 from analysis.statistics import TIE_TOLERANCE, add_holm, friedman_test, wilcoxon_pairs
 from analysis.validation import validate_run_metadata
 from benchmark.experiment import ExperimentConfig
@@ -327,10 +328,11 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 300) -> No
         index=False,
     )
     if dataset_reports:
-        pd.concat(dataset_reports, ignore_index=True).to_csv(
-            output / "dataset_comparison.csv",
-            index=False,
-        )
+        dataset_comparison = pd.concat(dataset_reports, ignore_index=True)
+        dataset_comparison.to_csv(output / "dataset_comparison.csv", index=False)
+        retention, efficiency = retention_reports(dataset_comparison)
+        retention.to_csv(output / "label_efficiency_by_dataset.csv", index=False)
+        efficiency.to_csv(output / "label_efficiency.csv", index=False)
     add_holm(pd.DataFrame(friedman_reports)).to_csv(output / "friedman_f1.csv", index=False)
     # Also control all pairwise claims across budgets, separately from Friedman.
     add_holm(pd.concat(wilcoxon_reports, ignore_index=True), "_all").to_csv(
