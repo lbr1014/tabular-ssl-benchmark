@@ -12,7 +12,7 @@ from analysis.comparisons import PAIR, add_tabpfn_reference, pairwise_f1
 from analysis.figures import (
     comparison_figure, label_curve, paired_f1_figure, save_figure, tabpfn_figure,
 )
-from analysis.label_efficiency import retention_reports
+from analysis.label_efficiency import retention_reports, threshold_reports
 from analysis.statistics import TIE_TOLERANCE, add_holm, friedman_test, wilcoxon_pairs
 from analysis.validation import validate_run_metadata
 from benchmark.experiment import ExperimentConfig
@@ -252,7 +252,7 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 300) -> No
         deltas = paired_f1(group)
         metadata = [
             column
-            for column in ("n_train", "n_classes", "minority_class_share")
+            for column in ("n_train", "n_labeled", "n_classes", "minority_class_share")
             if column in group
         ]
         references_metrics = [
@@ -333,6 +333,9 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 300) -> No
         retention, efficiency = retention_reports(dataset_comparison)
         retention.to_csv(output / "label_efficiency_by_dataset.csv", index=False)
         efficiency.to_csv(output / "label_efficiency.csv", index=False)
+        thresholds, savings = threshold_reports(retention)
+        thresholds.to_csv(output / "label_thresholds_by_dataset.csv", index=False)
+        savings.to_csv(output / "label_savings.csv", index=False)
     add_holm(pd.DataFrame(friedman_reports)).to_csv(output / "friedman_f1.csv", index=False)
     # Also control all pairwise claims across budgets, separately from Friedman.
     add_holm(pd.concat(wilcoxon_reports, ignore_index=True), "_all").to_csv(
