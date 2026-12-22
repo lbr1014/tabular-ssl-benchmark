@@ -10,7 +10,8 @@ import pandas as pd
 
 from analysis.comparisons import PAIR, add_tabpfn_reference, pairwise_f1
 from analysis.figures import (
-    comparison_figure, label_curve, paired_f1_figure, save_figure, tabpfn_figure,
+    REFERENCES, comparison_figure, label_curve, paired_f1_figure, retention_figure,
+    save_figure, savings_figure, tabpfn_figure,
 )
 from analysis.label_efficiency import retention_reports, threshold_reports
 from analysis.statistics import TIE_TOLERANCE, add_holm, friedman_test, wilcoxon_pairs
@@ -336,6 +337,15 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 300) -> No
         thresholds, savings = threshold_reports(retention)
         thresholds.to_csv(output / "label_thresholds_by_dataset.csv", index=False)
         savings.to_csv(output / "label_savings.csv", index=False)
+        for test_size, group in efficiency.groupby("test_size"):
+            retention_plot = retention_figure(group)
+            if retention_plot is not None:
+                save_figure(retention_plot, output / f"label_retention_test_{test_size}.png", dpi)
+            subset = savings[savings.test_size.eq(test_size)]
+            for reference in REFERENCES:
+                plot = savings_figure(subset, reference)
+                if plot is not None:
+                    save_figure(plot, output / f"label_savings_{reference}_test_{test_size}.png", dpi)
     add_holm(pd.DataFrame(friedman_reports)).to_csv(output / "friedman_f1.csv", index=False)
     # Also control all pairwise claims across budgets, separately from Friedman.
     add_holm(pd.concat(wilcoxon_reports, ignore_index=True), "_all").to_csv(

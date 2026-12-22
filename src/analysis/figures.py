@@ -3,6 +3,7 @@
 import numpy as np
 from matplotlib import rc_context
 from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.colors import LinearSegmentedColormap, TwoSlopeNorm
 from matplotlib.figure import Figure
 from matplotlib.ticker import MaxNLocator, FuncFormatter
 
@@ -61,6 +62,131 @@ def save_figure(fig, path, dpi):
     with rc_context({"pdf.fonttype": 42}):
         fig.savefig(path, dpi=dpi)
         fig.savefig(path.with_suffix(".pdf"))
+
+
+REFERENCES = {
+    "own": ("Own model", "mean_retention_pct"),
+    "tabpfn_v2": ("Supervised TabPFN v2", "mean_retention_vs_tabpfn_pct"),
+}
+
+
+def _strategy_order(names):
+    return sorted(
+        names,
+        key=lambda s: (s.partition(" / ")[2] or "~", s.startswith("self_training")),
+    )
+
+
+def retention_figure(efficiency):
+    """Compare mean dataset-level retention at the observed budgets."""
+    panels = [
+        (name, metric)
+        for name, metric in REFERENCES.values()
+        if efficiency[metric].notna().any()
+    ]
+    if not panels:
+        return None
+    names = _strategy_order(efficiency.strategy.unique())
+    budgets = sorted(efficiency.label_fraction.unique())
+    fig = figure(
+        max(7, 3.2 + len(panels) * max(3.4, len(budgets) * 0.88)),
+        max(3, 1.65 + 0.46 * len(names)),
+        "Macro F1 retained",
+    )
+    axes = fig.subplots(1, len(panels), sharey=True, squeeze=False)[0]
+    palette = LinearSegmentedColormap.from_list(
+        "retention", ["#F5D6B3", "#F8FAFC", "#9BDBCE", "#4DB49F"]
+    )
+    norm = TwoSlopeNorm(vmin=80, vcenter=95, vmax=105)
+    for ax, (title, metric) in zip(axes, panels):
+        table = efficiency.pivot(
+            index="strategy", columns="label_fraction", values=metric
+        )
+        values = table.loc[names, budgets].to_numpy(dtype=float)
+        ax.imshow(
+            values, cmap=palette, norm=norm, aspect="auto", interpolation="nearest"
+        )
+        for (i, j), value in np.ndenumerate(values):
+            ax.text(
+                j,
+                i,
+                f"{value:.1f}%" if np.isfinite(value) else "—",
+                ha="center",
+                va="center",
+                color=INK,
+                fontsize=10,
+            )
+        ax.set_title(
+            f"{title} · full labels", fontsize=11, color=INK, weight="bold", pad=10
+        )
+        ax.set_xticks(range(len(budgets)), [f"{b * 100:g}%" for b in budgets])
+        ax.set_yticks(range(len(names)), [label(s) for s in names])
+        ax.tick_params(length=0, pad=7, labelsize=10, labelcolor=INK)
+        ax.spines[:].set_visible(False)
+        for j in range(len(budgets) - 1):
+            ax.axvline(j + 0.5, color="white", lw=2)
+        for i in range(len(names) - 1):
+            ax.axhline(i + 0.5, color="white", lw=2)
+    fig.supxlabel("Labeled training data", fontsize=10, color=MUTED)
+    return fig
+
+
+def savings_figure(savings, reference):
+    """Show conditional mean savings with the number of datasets reaching each target."""
+    rows = savings[savings.reference.eq(reference)]
+    if not rows.datasets_with_reference.gt(0).any():
+        return None
+    names = _strategy_order(rows.strategy.unique())
+    targets = sorted(rows.target_pct.unique())
+    fig = figure(
+        3.2 + 3.1 * len(targets),
+        max(3, 1.7 + 0.5 * len(names)),
+        f"Label savings   ·   {REFERENCES[reference][0]} at 100% labels",
+    )
+    axes = fig.subplots(1, len(targets), sharey=True, squeeze=False)[0]
+    for ax, target in zip(axes, targets):
+        subset = rows[rows.target_pct.eq(target)].set_index("strategy")
+        ax.set_title(
+            f"{target:g}% of reference F1",
+            color=INK,
+            weight="bold",
+            fontsize=11,
+            pad=12,
+        )
+        ax.set_xlim(0, 176)
+        ax.set_xticks([])
+        ax.tick_params(length=0, labelcolor=INK, labelsize=10, pad=8)
+        ax.spines[:].set_visible(False)
+        for i, strategy in enumerate(names):
+            row = subset.loc[strategy]
+            value = row.mean_savings_pct_reached
+            if np.isfinite(value):
+                ax.barh(i, 100, height=0.36, color="#EDF2F6")
+                ax.barh(i, value, height=0.36, color=color(strategy))
+            ax.text(
+                143,
+                i,
+                f"{value:.1f}%" if np.isfinite(value) else "—",
+                va="center",
+                ha="right",
+                fontsize=10,
+                weight="bold",
+                color=INK,
+            )
+            count = (
+                f"{row.datasets_reached}/{row.datasets_with_reference}"
+                if row.datasets_with_reference
+                else "—"
+            )
+            ax.text(175, i, count, va="center", ha="right", fontsize=9, color=MUTED)
+    axes[0].set_yticks(range(len(names)), [label(s) for s in names])
+    axes[0].set_ylim(len(names) - 0.5, -0.5)
+    fig.supxlabel(
+        "Mean savings on successful datasets   ·   Reached / eligible",
+        fontsize=10,
+        color=MUTED,
+    )
+    return fig
 
 
 def comparison_figure(summary, fraction, test_size):
