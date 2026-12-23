@@ -3,8 +3,47 @@
 import pandas as pd
 import pytest
 
-from analysis.figures import comparison_figure, tabpfn_figure, paired_f1_figure
+from analysis.figures import (
+    comparison_figure,
+    tabpfn_figure,
+    paired_f1_figure,
+    retention_figure,
+    savings_figure,
+)
 from analysis.statistics import paired_bootstrap_ci
+
+
+def test_retention_figure_keeps_above_baseline_and_skips_missing_reference():
+    rows = pd.DataFrame(
+        {
+            "strategy": ["label_spreading"] * 2,
+            "label_fraction": [0.5, 0.1],
+            "mean_retention_pct": [102.5, 85.0],
+            "mean_retention_vs_tabpfn_pct": [float("nan")] * 2,
+        }
+    )
+    fig = retention_figure(rows)
+    assert len(fig.axes) == 1
+    assert [t.get_text() for t in fig.axes[0].texts] == ["85.0%", "102.5%"]
+    assert retention_figure(rows.assign(mean_retention_pct=float("nan"))) is None
+
+
+def test_savings_figure_distinguishes_zero_from_unreached():
+    rows = pd.DataFrame(
+        {
+            "target_pct": [90, 95, 99],
+            "datasets_reached": [3, 1, 0],
+            "mean_savings_pct_reached": [60, 0, float("nan")],
+        }
+    ).assign(reference="own", strategy="label_spreading", datasets_with_reference=4)
+    fig = savings_figure(rows, "own")
+    assert [[t.get_text() for t in ax.texts] for ax in fig.axes] == [
+        ["60.0%", "3/4"],
+        ["0.0%", "1/4"],
+        ["—", "0/4"],
+    ]
+    assert fig.axes[0].patches[-1].get_width() == 60
+    assert savings_figure(rows, "tabpfn_v2") is None
 
 
 def test_comparison_orders_by_f1_and_marks_ties_and_fastest_time():

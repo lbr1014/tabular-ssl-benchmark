@@ -80,6 +80,8 @@ def test_analysis_reports_full_evaluation_and_checks_fingerprints(
     savings = pd.read_csv(tmp_path / "label_savings.csv")
     assert savings.datasets_with_reference.eq(0).all()
     assert savings.mean_savings_pct_reached.isna().all()
+    assert not list(tmp_path.glob("label_savings_*.png"))
+    assert not list(tmp_path.glob("label_retention_*.png"))
 
     expected_aulc = comparison.groupby("strategy")["mean_f1_macro"].mean()
     aulc = pd.read_csv(tmp_path / "learning_curve_auc.csv").set_index("strategy")
