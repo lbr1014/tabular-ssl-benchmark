@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from itertools import product
 
 from config.models import BenchmarkConfig, DatasetConfig, SSLMethodConfig
+from utils.partitions import format_fraction, validate_fold
 
 
 @dataclass(frozen=True)
@@ -21,6 +22,11 @@ class ExperimentSpec:
     label_fraction: float
     seed: int
     test_size: float
+    cv_folds: int | None = None
+    fold: int | None = None
+
+    def __post_init__(self) -> None:
+        validate_fold(self.test_size, self.cv_folds, self.fold)
 
     @property
     def spec_id(self) -> str:
@@ -35,9 +41,10 @@ class ExperimentSpec:
             f"{self.dataset.name}"
             f"__model-{model_id}"
             f"__ssl-{self.ssl_method.name}"
-            f"__lf-{self.label_fraction:g}"
-            f"__test-{self.test_size:g}"
+            f"__lf-{format_fraction(self.label_fraction)}"
+            f"__test-{format_fraction(self.test_size)}"
             f"__seed-{self.seed}"
+            + (f"__cv-{self.cv_folds}__fold-{self.fold}" if self.cv_folds else "")
         )
 
 
@@ -72,6 +79,7 @@ def generate_experiment_matrix(
         )
 
     specs: list[ExperimentSpec] = []
+    folds = range(1, benchmark.cv_folds + 1) if benchmark.cv_folds else (None,)
 
     for dataset in enabled_datasets:
         for ssl_method in benchmark.ssl_methods:
@@ -82,10 +90,11 @@ def generate_experiment_matrix(
             else:
                 model_names = (None,)
 
-            for model_name, label_fraction, seed in product(
+            for model_name, label_fraction, seed, fold in product(
                 model_names,
                 benchmark.label_fractions,
                 benchmark.seeds,
+                folds,
             ):
                 specs.append(
                     ExperimentSpec(
@@ -95,6 +104,8 @@ def generate_experiment_matrix(
                         label_fraction=label_fraction,
                         seed=seed,
                         test_size=benchmark.test_size,
+                        cv_folds=benchmark.cv_folds,
+                        fold=fold,
                     )
                 )
 

@@ -77,7 +77,7 @@ def load_benchmark_config(
         "seeds",
     }
 
-    allowed = required | {"test_size"}
+    allowed = required | {"test_size", "cv_folds"}
 
     _validate_keys(
         raw_config,
@@ -85,6 +85,10 @@ def load_benchmark_config(
         allowed=allowed,
         context="benchmark configuration",
     )
+
+    for key in ("test_size", "cv_folds"):
+        if key in raw_config and raw_config[key] is None:
+            raise ValueError(f"{key} cannot be null. Omit it to use the default.")
 
     models = raw_config["models"]
     ssl_methods = _parse_ssl_methods(raw_config["ssl_methods"])
@@ -111,7 +115,8 @@ def load_benchmark_config(
         ssl_methods=ssl_methods,
         label_fractions=tuple(label_fractions),
         seeds=tuple(seeds),
-        test_size=raw_config.get("test_size", 0.2),
+        test_size=raw_config.get("test_size"),
+        cv_folds=raw_config.get("cv_folds"),
     )
 
 
