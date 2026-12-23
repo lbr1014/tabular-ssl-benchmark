@@ -286,6 +286,69 @@ def comparison_figure(summary, fraction, test_size):
     return fig
 
 
+def seed_stability_figure(seed_scores):
+    """Compare mean paired gains for the same seed across label budgets."""
+    data = seed_scores.dropna(subset=["mean_ssl_gain"])
+    if data.seed.nunique() < 2:
+        return None
+    names = _strategy_order(data.strategy.unique())
+    budgets = sorted(data.label_fraction.unique())
+    seeds = sorted(data.seed.unique())
+    fig = figure(
+        max(6, 1.4 + len(names) * max(3, 0.85 * len(budgets))),
+        1.7 + 0.43 * (len(seeds) + 1),
+        "Self-training gain by seed",
+    )
+    axes = fig.subplots(1, len(names), sharey=True, squeeze=False)[0]
+    bound = max(data.mean_ssl_gain.abs().max() * 100, 0.01)
+    colors = LinearSegmentedColormap.from_list(
+        "gain", ["#F2B781", "#FAFBFC", "#78CABA"]
+    )
+    for ax, name in zip(axes, names):
+        values = (
+            data[data.strategy.eq(name)]
+            .pivot(index="seed", columns="label_fraction", values="mean_ssl_gain")
+            .loc[seeds, budgets]
+            * 100
+        )
+        matrix = np.vstack([values.to_numpy(), values.mean().to_numpy()])
+        ax.imshow(
+            matrix,
+            cmap=colors,
+            vmin=-bound,
+            vmax=bound,
+            aspect="auto",
+            interpolation="nearest",
+        )
+        for (i, j), value in np.ndenumerate(matrix):
+            ax.text(
+                j,
+                i,
+                f"{value:+.2f}" if abs(value) >= 0.005 else "0.00",
+                ha="center",
+                va="center",
+                color=INK,
+                fontsize=10,
+                weight="bold" if i == len(seeds) else "normal",
+            )
+        ax.axhline(len(seeds) - 0.5, color=INK, lw=1)
+        ax.set_title(
+            label(name).removesuffix(" + self-training"),
+            fontsize=11,
+            color=INK,
+            weight="bold",
+            pad=10,
+        )
+        ax.set_xticks(range(len(budgets)), [f"{b * 100:g}%" for b in budgets])
+        ax.tick_params(length=0, pad=7, labelsize=10, labelcolor=INK)
+        ax.spines[:].set_visible(False)
+    axes[0].set_yticks(range(len(seeds) + 1), [*(f"Seed {s}" for s in seeds), "Mean"])
+    fig.supxlabel(
+        "Labeled data   ·   Δ macro F1 vs. supervised (pp)", fontsize=10, color=MUTED
+    )
+    return fig
+
+
 def paired_f1_figure(changes, fraction, test_size):
     changes = changes * 100
     fig = figure(

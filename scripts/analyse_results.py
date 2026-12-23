@@ -11,9 +11,10 @@ import pandas as pd
 from analysis.comparisons import PAIR, add_tabpfn_reference, pairwise_f1
 from analysis.figures import (
     REFERENCES, comparison_figure, label_curve, paired_f1_figure, retention_figure,
-    save_figure, savings_figure, tabpfn_figure,
+    save_figure, savings_figure, seed_stability_figure, tabpfn_figure,
 )
 from analysis.label_efficiency import retention_reports, threshold_reports
+from analysis.seed_stability import F1_RANK_DECIMALS, seed_reports
 from analysis.statistics import TIE_TOLERANCE, add_holm, friedman_test, wilcoxon_pairs
 from analysis.validation import validate_run_metadata
 from benchmark.experiment import ExperimentConfig
@@ -34,7 +35,6 @@ METRICS = [
     "fit_time",
     "predict_time",
 ]
-F1_RANK_DECIMALS = 10
 REPORT_METRICS = {
     "f1_macro": "mean_f1_macro",
     "auprc": "mean_auprc",
@@ -177,6 +177,8 @@ def paired_f1(results: pd.DataFrame) -> pd.DataFrame:
     """Compare Self-Training with its supervised classifier at the same budget."""
     split = ["dataset_name", "seed"]
     scores = results.pivot(index=split, columns="strategy", values="f1_macro")
+    if results["label_fraction"].eq(1).all():
+        return pd.DataFrame(index=scores.index)
     deltas = {}
     for row in (
         results[["strategy", "ssl_method", "model_name"]].drop_duplicates().itertuples()
@@ -249,6 +251,8 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 300) -> No
     pairwise_reports = []
     friedman_reports = []
     wilcoxon_reports = []
+    seed_details = []
+    seed_summaries = []
     for (fraction, test_size), group in results.groupby(SETTINGS):
         deltas = paired_f1(group)
         metadata = [
@@ -285,6 +289,9 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 300) -> No
                 dpi,
             )
         ranked = summary.dropna(subset=["mean_f1_rank"])
+        per_seed, stability = seed_reports(group, ranked.index, deltas)
+        seed_details.append(per_seed)
+        seed_summaries.append(stability)
         eligible = by_dataset["f1_macro"].unstack().loc[:, ranked.index]
         wilcoxon_reports.append(
             wilcoxon_pairs(eligible).assign(label_fraction=fraction, test_size=test_size)
@@ -316,6 +323,15 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 300) -> No
         )
 
     comparison = pd.concat(summaries, ignore_index=True)
+    seed_results = pd.concat(seed_details, ignore_index=True)
+    seed_results.to_csv(output / "seed_scores.csv", index=False)
+    for test_size, subset in seed_results.groupby("test_size"):
+        plot = seed_stability_figure(subset)
+        if plot is not None:
+            save_figure(plot, output / f"seed_stability_test_{test_size}.png", dpi)
+    pd.concat(seed_summaries, ignore_index=True).to_csv(
+        output / "seed_stability.csv", index=False
+    )
     first = [
         *SETTINGS,
         "strategy",
