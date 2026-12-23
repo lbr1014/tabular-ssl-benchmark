@@ -45,6 +45,11 @@ def test_analysis_reports_full_evaluation_and_checks_fingerprints(
     analysis["analyse_run"](tmp_path, dpi=50)
 
     comparison = pd.read_csv(tmp_path / "comparison.csv")
+    stability = pd.read_csv(tmp_path / "seed_stability.csv")
+    assert stability.seeds.eq(1).all()
+    assert stability[["std_f1_across_seeds", "std_rank_across_seeds",
+                      "seeds_improved_pct", "min_gain_without_seed"]].isna().all().all()
+    assert not list(tmp_path.glob("seed_stability_*.png"))
     for fraction in (0.2, 0.6):
         figure = tmp_path / f"paired_f1_labels_{fraction}_test_0.2.png"
         assert figure.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
@@ -160,6 +165,12 @@ def test_full_budget_rankings_keep_curve_endpoints(tmp_path, monkeypatch):
         assert full.loc["self_training / rf", column] == 2.5
         assert sorted(report.loc[report.label_fraction.eq(0.5), column]) == [1.5, 1.5, 3.5, 3.5]
     assert pd.isna(full.loc["self_training / lr", "f1_gap_to_best"])
+    assert pd.isna(full.loc["self_training / lr", "f1_delta_vs_supervised"])
+    seeds = pd.read_csv(tmp_path / "seed_scores.csv")
+    full_seeds = seeds[seeds.label_fraction.eq(1)]
+    assert len(full_seeds) == 3
+    assert "self_training / lr" not in full_seeds.strategy.values
+    assert full_seeds.mean_ssl_gain.isna().all()
     retention = pd.read_csv(tmp_path / "label_efficiency_by_dataset.csv")
     lr = retention[retention.strategy.eq("self_training / lr")]
     assert lr.full_label_reference.eq("supervised / lr").all()

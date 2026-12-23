@@ -9,8 +9,31 @@ from analysis.figures import (
     paired_f1_figure,
     retention_figure,
     savings_figure,
+    seed_stability_figure,
 )
 from analysis.statistics import paired_bootstrap_ci
+
+
+def test_seed_plot_orders_seeds_and_shows_gains_in_percentage_points():
+    rows = pd.DataFrame(
+        {
+            "seed": [42, 2, 42, 2],
+            "label_fraction": [0.2, 0.2, 0.1, 0.1],
+            "mean_ssl_gain": [0.02, -0.02, 0.01, 0.03],
+        }
+    ).assign(strategy="self_training / tabpfn_v2")
+    ax = seed_stability_figure(rows).axes[0]
+    assert [t.get_text() for t in ax.get_yticklabels()] == ["Seed 2", "Seed 42", "Mean"]
+    assert [t.get_text() for t in ax.texts] == [
+        "+3.00",
+        "-2.00",
+        "+1.00",
+        "+2.00",
+        "+2.00",
+        "0.00",
+    ]
+    assert seed_stability_figure(rows[rows.seed.eq(2)]) is None
+    assert seed_stability_figure(rows.assign(mean_ssl_gain=float("nan"))) is None
 
 
 def test_retention_figure_keeps_above_baseline_and_skips_missing_reference():
