@@ -77,7 +77,7 @@ def load_benchmark_config(
         "seeds",
     }
 
-    allowed = required | {"test_size", "cv_folds"}
+    allowed = required | {"test_size", "cv_folds", "cv_group_duplicates"}
 
     _validate_keys(
         raw_config,
@@ -117,6 +117,7 @@ def load_benchmark_config(
         seeds=tuple(seeds),
         test_size=raw_config.get("test_size"),
         cv_folds=raw_config.get("cv_folds"),
+        cv_group_duplicates=raw_config.get("cv_group_duplicates", False),
     )
 
 

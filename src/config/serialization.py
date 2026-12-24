@@ -45,6 +45,7 @@ def serialize_benchmark_config(
             ),
             "seeds": list(benchmark.seeds),
             "test_size": benchmark.test_size,
+            **({"cv_group_duplicates": True} if benchmark.cv_group_duplicates else {}),
             **(
                 {"cv_folds": benchmark.cv_folds, "cv_label_sampling": "nested_stratified"}
                 if benchmark.cv_folds else {}
