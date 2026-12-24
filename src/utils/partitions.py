@@ -10,8 +10,12 @@ def format_fraction(value: float) -> str:
     return repr(float(value)).removesuffix(".0")
 
 
-def validate_fold(test_size: float, cv_folds: int | None, fold: int | None) -> None:
+def validate_fold(
+    test_size: float, cv_folds: int | None, fold: int | None, grouped: bool = False
+) -> None:
     """Check a concrete, one-based fold or a holdout without fold metadata."""
+    if type(grouped) is not bool or (grouped and cv_folds is None):
+        raise ValueError("cv_group_duplicates must be boolean and requires CV when enabled.")
     if cv_folds is None:
         if fold is not None:
             raise ValueError("fold requires cv_folds.")
