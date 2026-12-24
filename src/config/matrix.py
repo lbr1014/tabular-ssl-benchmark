@@ -24,9 +24,10 @@ class ExperimentSpec:
     test_size: float
     cv_folds: int | None = None
     fold: int | None = None
+    cv_group_duplicates: bool = False
 
     def __post_init__(self) -> None:
-        validate_fold(self.test_size, self.cv_folds, self.fold)
+        validate_fold(self.test_size, self.cv_folds, self.fold, self.cv_group_duplicates)
 
     @property
     def spec_id(self) -> str:
@@ -45,6 +46,7 @@ class ExperimentSpec:
             f"__test-{format_fraction(self.test_size)}"
             f"__seed-{self.seed}"
             + (f"__cv-{self.cv_folds}__fold-{self.fold}" if self.cv_folds else "")
+            + ("__grouped" if self.cv_group_duplicates else "")
         )
 
 
@@ -106,6 +108,7 @@ def generate_experiment_matrix(
                         test_size=benchmark.test_size,
                         cv_folds=benchmark.cv_folds,
                         fold=fold,
+                        cv_group_duplicates=benchmark.cv_group_duplicates,
                     )
                 )
 
