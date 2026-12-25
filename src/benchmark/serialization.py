@@ -35,6 +35,10 @@ def serialize_experiment_result(
         "n_unlabeled": result.n_unlabeled,
         "n_test": result.n_test,
     }
+    if result.config.cv_folds is not None:
+        record.update(cv_folds=result.config.cv_folds, fold=result.config.fold)
+    if result.config.cv_group_duplicates:
+        record["cv_group_duplicates"] = True
     _merge_without_collisions(
         record,
         result.metrics,
