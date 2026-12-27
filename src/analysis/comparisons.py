@@ -47,9 +47,10 @@ def add_tabpfn_reference(results: pd.DataFrame) -> pd.DataFrame:
     baseline = results["ssl_method"].eq("supervised") & results["model_name"].eq(
         "tabpfn_v2"
     )
-    reference = results.loc[baseline, [*PAIR, "f1_macro"]].rename(
+    keys = [*PAIR, "fold"] if "fold" in results else PAIR
+    reference = results.loc[baseline, [*keys, "f1_macro"]].rename(
         columns={"f1_macro": "tabpfn_f1"}
     )
-    paired = results.merge(reference, on=PAIR, how="left", validate="many_to_one")
+    paired = results.merge(reference, on=keys, how="left", validate="many_to_one")
     paired["f1_delta_vs_tabpfn"] = paired["f1_macro"] - paired["tabpfn_f1"]
     return paired
