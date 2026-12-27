@@ -59,7 +59,8 @@ def threshold_reports(retention: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFra
     rows = []
     for (test, strategy, dataset), curve in retention.groupby(keys):
         curve = curve.sort_values("label_fraction")
-        total = int(curve["n_train"].iloc[0])
+        # CV counts are means per fit, including uneven fold sizes.
+        total = curve["n_train"].iloc[0]
         for reference, metric in [
             ("own", "retention_pct"),
             ("tabpfn_v2", "retention_vs_tabpfn_pct"),
@@ -83,7 +84,7 @@ def threshold_reports(retention: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFra
                 }
                 if not hits.empty:
                     first = hits.iloc[0]
-                    count = int(first["n_labeled"])
+                    count = first["n_labeled"]
                     row.update(
                         status="reached",
                         min_label_fraction=first["label_fraction"],
@@ -93,9 +94,11 @@ def threshold_reports(retention: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFra
                     )
                 rows.append(row)
 
-    data = pd.DataFrame(rows).astype(
-        {"labels_needed": "Int64", "labels_saved": "Int64"}
-    )
+    data = pd.DataFrame(rows)
+    for column in ("n_train", "labels_needed", "labels_saved"):
+        data[column] = pd.to_numeric(data[column])
+        if data[column].dropna().mod(1).eq(0).all():
+            data[column] = data[column].astype("Int64")
     summary = data.groupby(
         ["test_size", "strategy", "reference", "target_pct"], as_index=False
     ).agg(
