@@ -4,7 +4,6 @@ learning-strategy execution, prediction, and evaluation for benchmark
 experiments.
 """
 
-import hashlib
 import os
 import warnings
 from time import perf_counter
@@ -21,7 +20,7 @@ from datasets.preprocessing import (
     fit_transform_tabular,
     transform_tabular,
 )
-from datasets.split import create_ssl_split
+from datasets.split import create_ssl_split, profile_ids
 from evaluation.calibration import compute_calibration_metrics
 from evaluation.efficiency import measure_resources
 from evaluation.metrics import (
@@ -36,6 +35,7 @@ from collections.abc import Mapping
 
 from ssl_methods.base import SSLMethod
 from ssl_methods.factory import create_ssl_method
+from utils.partitions import fingerprint
 
 def run_experiment(
     *,
@@ -45,6 +45,9 @@ def run_experiment(
     label_fraction: float,
     test_size: float,
     seed: int,
+    cv_folds: int | None = None,
+    fold: int | None = None,
+    cv_group_duplicates: bool = False,
 ) -> ExperimentResult:
     """Run one benchmark experiment.
     The experiment creates a deterministic semi-supervised split, applies
@@ -75,17 +78,23 @@ def run_experiment(
             f"SSL method {ssl_method.name!r} does not accept a base model."
         )
 
+    profiles = profile_ids(dataset.X) if cv_folds else None
+    if cv_group_duplicates and profiles is None:
+        raise ValueError("cv_group_duplicates requires cv_folds.")
     try:
         split = create_ssl_split(
             dataset.y,
             label_fraction=label_fraction,
             test_size=test_size,
             seed=seed,
+            cv_folds=cv_folds,
+            fold=fold,
+            groups=profiles if cv_group_duplicates else None,
         )
     except ValueError as exc:
         raise ValueError(
             f"Cannot split dataset {dataset.name!r} with seed={seed}, "
-            f"label_fraction={label_fraction}, test_size={test_size}: {exc}"
+            f"label_fraction={label_fraction}, test_size={test_size}, fold={fold}: {exc}"
         ) from exc
 
     x_labeled = dataset.X.iloc[
@@ -134,7 +143,7 @@ def run_experiment(
     device = model.execution_device if model is not None else "cpu"
     with measure_resources(device) as (resources, synchronize):
         fit_start = perf_counter()
-        fitted_model, n_covered = ssl_method.fit_with_coverage(
+        fitted_model, n_covered, trace = ssl_method.fit_with_diagnostics(
             model=model,
             x_labeled=x_labeled_transformed,
             y_labeled=y_labeled.to_numpy(),
@@ -187,6 +196,9 @@ def run_experiment(
         label_fraction=label_fraction,
         seed=seed,
         test_size=test_size,
+        cv_folds=cv_folds,
+        fold=fold,
+        cv_group_duplicates=cv_group_duplicates,
     )
 
     return ExperimentResult(
@@ -199,6 +211,7 @@ def run_experiment(
         n_unlabeled=len(split.unlabeled_indices),
         n_test=len(split.test_indices),
         metadata={
+            "self_training_trace": trace,
             "n_unlabeled_covered": n_covered,
             "ssl_coverage": (
                 n_covered / len(x_unlabeled)
@@ -213,8 +226,12 @@ def run_experiment(
             "dataset_source_id": dataset.source_id,
             "dataset_source_version": dataset.source_version,
             "dataset_checksum": dataset.metadata.get("openml_details", {}).get("md5_checksum"),
+            **({
+                "cv_test_indices": split.test_indices.tolist(),
+                "cv_test_profiles": profiles[split.test_indices].tolist(),
+            } if profiles is not None else {}),
             "split_sha256": {
-                name: hashlib.sha256(indices.astype("<i8").tobytes()).hexdigest()
+                name: fingerprint(indices)
                 for name, indices in (
                     ("labeled", split.labeled_indices),
                     ("unlabeled", split.unlabeled_indices),
@@ -232,6 +249,9 @@ def run_supervised_experiment(
     label_fraction: float,
     test_size: float,
     seed: int,
+    cv_folds: int | None = None,
+    fold: int | None = None,
+    cv_group_duplicates: bool = False,
 ) -> ExperimentResult:
     """Run one supervised reference experiment.
     This compatibility wrapper delegates execution to the generic experiment
@@ -254,6 +274,9 @@ def run_supervised_experiment(
         dataset=dataset,
         model=model,
         ssl_method=create_ssl_method("supervised"),
+        cv_folds=cv_folds,
+        fold=fold,
+        cv_group_duplicates=cv_group_duplicates,
         label_fraction=label_fraction,
         test_size=test_size,
         seed=seed,
@@ -324,6 +347,9 @@ def run_experiment_spec(
             label_fraction=spec.label_fraction,
             seed=spec.seed,
             test_size=spec.test_size,
+            cv_folds=spec.cv_folds,
+            fold=spec.fold,
+            cv_group_duplicates=spec.cv_group_duplicates,
         )
 
     if (
