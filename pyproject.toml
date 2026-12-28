@@ -21,6 +21,9 @@ dependencies = [
 tabpfn = [
     "tabpfn==2.0.9",
 ]
+tabpfn-comparison = [
+    "tabpfn==10.5.0",
+]
 dev = [
     "pytest",
     "ruff",

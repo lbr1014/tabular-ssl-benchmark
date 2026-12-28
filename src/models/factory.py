@@ -10,7 +10,7 @@ from models.sklearn_models import (
     create_logistic_regression,
     create_random_forest,
 )
-from models.tabpfn import create_tabpfn_v2
+from models.tabpfn import create_tabpfn_v2, create_tabpfn_v3_5
 
 
 ClassifierFactory = Callable[[int], BenchmarkClassifier]
@@ -20,6 +20,7 @@ _CLASSIFIER_FACTORIES: dict[str, ClassifierFactory] = {
     "logistic_regression": create_logistic_regression,
     "random_forest": create_random_forest,
     "tabpfn_v2": create_tabpfn_v2,
+    "tabpfn_v3_5": create_tabpfn_v3_5,
 }
 
 
