@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from importlib.metadata import distributions
 from pathlib import Path
+import hashlib
 import os
 import platform
 import subprocess
@@ -26,14 +27,31 @@ class BenchmarkRunMetadata:
     git_dirty: bool | None = None
     thread_environment: dict[str, str] = field(default_factory=dict)
 
+    source_sha256: str | None = None
+
     def to_dict(self) -> dict[str, Any]:
         """Convert benchmark run metadata to a serializable dictionary.
         
         Returns:
             dict[str, Any]: Dictionary representation of the metadata.
         """
-        return asdict(self)
+        record = asdict(self)
+        if self.source_sha256 is None:
+            record.pop("source_sha256")
+        return record
     
+def source_fingerprint() -> str:
+    """Identify the installed benchmark Python sources, including uncommitted edits."""
+    root = Path(__file__).resolve().parents[1]
+    digest = hashlib.sha256()
+    for package in ("analysis", "benchmark", "config", "datasets", "evaluation",
+                    "models", "ssl_methods", "utils"):
+        for path in sorted((root / package).rglob("*.py")):
+            digest.update(path.relative_to(root).as_posix().encode() + b"\0")
+            digest.update(hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).digest())
+    return digest.hexdigest()
+
+
 def create_run_metadata(
     *,
     n_experiments: int,
@@ -63,6 +81,7 @@ def create_run_metadata(
             if distribution.metadata["Name"]
         )),
         git_dirty=_get_git_dirty(),
+        source_sha256=source_fingerprint(),
         thread_environment={
             name: os.environ[name]
             for name in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")

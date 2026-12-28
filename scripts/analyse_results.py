@@ -3,19 +3,25 @@
 import argparse
 import json
 import re
+import warnings
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 from analysis.comparisons import PAIR, add_tabpfn_reference, pairwise_f1
+from analysis.cross_validation import execution_devices, summarize_folds
+from analysis.diagnostics import profile_report, self_training_report
 from analysis.figures import (
+    calibration_figure, coverage_figure,
     REFERENCES, comparison_figure, label_curve, paired_f1_figure, retention_figure,
     save_figure, savings_figure, seed_stability_figure, tabpfn_figure,
 )
 from analysis.label_efficiency import retention_reports, threshold_reports
 from analysis.seed_stability import F1_RANK_DECIMALS, seed_reports
-from analysis.statistics import TIE_TOLERANCE, add_holm, friedman_test, wilcoxon_pairs
+from analysis.statistics import (
+    TIE_TOLERANCE, add_holm, friedman_test, wilcoxon_feasibility, wilcoxon_pairs,
+)
 from analysis.validation import validate_run_metadata
 from benchmark.experiment import ExperimentConfig
 from config.matrix import generate_experiment_matrix
@@ -55,6 +61,18 @@ REPORT_METRICS = {
 def load_run(run_dir: Path) -> pd.DataFrame:
     config = json.loads((run_dir / "config.json").read_text(encoding="utf-8"))
     benchmark = config["benchmark"]
+    if benchmark.get("test_size") is None or (
+        "cv_folds" in benchmark and benchmark["cv_folds"] is None
+    ):
+        raise ValueError("Invalid saved test_size or cv_folds.")
+    sampling = benchmark.get("cv_label_sampling")
+    if sampling is not None and (
+        sampling != "nested_stratified" or "cv_folds" not in benchmark
+    ):
+        raise ValueError("Invalid CV label sampling protocol.")
+    grouped = benchmark.get("cv_group_duplicates", False)
+    if grouped and sampling is None:
+        raise ValueError("Missing grouped CV sampling protocol.")
     matrix = generate_experiment_matrix(
         tuple(DatasetConfig(**dataset) for dataset in config["datasets"]),
         BenchmarkConfig(
@@ -65,6 +83,8 @@ def load_run(run_dir: Path) -> pd.DataFrame:
             label_fractions=tuple(benchmark["label_fractions"]),
             seeds=tuple(benchmark["seeds"]),
             test_size=benchmark["test_size"],
+            cv_folds=benchmark.get("cv_folds"),
+            cv_group_duplicates=grouped,
         ),
     )
     with (run_dir / "results.jsonl").open(encoding="utf-8") as file:
@@ -81,6 +101,9 @@ def load_run(run_dir: Path) -> pd.DataFrame:
             label_fraction=spec.label_fraction,
             seed=spec.seed,
             test_size=spec.test_size,
+            cv_folds=spec.cv_folds,
+            fold=spec.fold,
+            cv_group_duplicates=spec.cv_group_duplicates,
         )
         expected[experiment.experiment_id] = (spec, experiment.ssl_params)
     seen = set()
@@ -109,9 +132,20 @@ def load_run(run_dir: Path) -> pd.DataFrame:
             spec.ssl_method.name,
             spec.dataset.openml_id,
         )
-        if observed != configured:
+        if (
+            observed != configured
+            or type(record["seed"]) is not int
+            or type(record["label_fraction"]) not in (int, float)
+            or type(record["dataset_source_id"]) is not int
+            or (spec.fold is None and ("fold" in record or "cv_folds" in record))
+            or record.get("fold") != spec.fold
+            or record.get("cv_group_duplicates", False) is not grouped
+            or record.get("cv_folds") != spec.cv_folds
+            or (spec.fold is not None and type(record["fold"]) is not int)
+            or (spec.cv_folds is not None and type(record["cv_folds"]) is not int)
+        ):
             raise ValueError(f"Result does not match configuration: {experiment_id}")
-        key = observed[: len(PAIR)]
+        key = (*observed[: len(PAIR)], spec.fold)
         fingerprints = record.get("split_sha256")
         if (
             not isinstance(fingerprints, dict)
@@ -125,7 +159,7 @@ def load_run(run_dir: Path) -> pd.DataFrame:
         partition = (fingerprints, record.get("dataset_checksum"))
         if partitions.setdefault(key, partition) != partition:
             raise ValueError(f"Mismatched dataset or split: {experiment_id}")
-        test_key = (spec.dataset.name, spec.seed, spec.test_size)
+        test_key = (spec.dataset.name, spec.seed, spec.test_size, spec.fold)
         test_partition = (fingerprints["test"], record.get("dataset_checksum"))
         if test_partitions.setdefault(test_key, test_partition) != test_partition:
             raise ValueError(f"Mismatched test or dataset across fractions: {experiment_id}")
@@ -138,11 +172,32 @@ def load_run(run_dir: Path) -> pd.DataFrame:
     metadata = json.loads((run_dir / "metadata.json").read_text(encoding="utf-8"))
     if metadata["n_experiments"] != len(records):
         raise ValueError("Metadata experiment count does not match results.")
+    if metadata.get("git_dirty"):
+        warnings.warn("Uncommitted files at execution time. The commit alone cannot identify the run.")
 
-    validate_run_metadata(records)
+    if sampling is None and any("cv_test_indices" in row for row in records):
+        raise ValueError("Missing CV label sampling protocol in config.json.")
+    if "cv_folds" in benchmark and sampling is None:
+        warnings.warn(
+            "Legacy CV run: nested label budgets and disjoint test folds cannot "
+            "be verified from the recorded fingerprints alone.",
+            UserWarning,
+        )
+    validate_run_metadata(records, require_cv_indices=sampling is not None)
     results = pd.DataFrame.from_records(records)
-    if not np.isfinite(results[METRICS].to_numpy(dtype=float)).all():
-        raise ValueError("Results contain missing or non-finite metrics.")
+    if grouped or "cv_test_profiles" in results:
+        profile_report(results)
+    metrics = [*METRICS, *(m for m in ("auprc", "mcc") if m in results or sampling)]
+    for metric in metrics:
+        if not all(
+            type(row.get(metric)) in (float, int) and np.isfinite(row[metric]) for row in records
+        ):
+            raise ValueError(f"Missing or non-finite metric: {metric}")
+        if metric in {"accuracy", "balanced_accuracy", "f1_macro", "roc_auc", "auprc", "ece"}:
+            if not results[metric].between(0, 1 + 1e-12).all():
+                raise ValueError(f"Metric outside [0, 1]: {metric}")
+    if (results[["fit_time", "predict_time"]] < 0).any().any():
+        raise ValueError("Negative execution time.")
     results["strategy"] = results["ssl_method"] + results["model_name"].fillna("").map(
         lambda model: f" / {model}" if model else ""
     )
@@ -163,6 +218,8 @@ def add_full_label_reference(results: pd.DataFrame) -> pd.DataFrame:
         r"^self_training / ", "supervised / ", regex=True
     )
     keys = ["dataset_name", "seed", "test_size", "full_label_reference"]
+    if "fold" in results:
+        keys.append("fold")
     reference = results.loc[
         results["label_fraction"].eq(1) & ~results["ssl_method"].eq("self_training"),
         [*keys, "f1_macro"],
@@ -198,12 +255,6 @@ def ranked_scores(group: pd.DataFrame, by_dataset: pd.DataFrame) -> pd.Series:
         excluded = group.loc[duplicate, "strategy"]
         scores = scores[~scores.index.get_level_values("strategy").isin(excluded)]
     return scores
-
-
-def execution_devices(devices: pd.Series) -> str | None:
-    """Keep CPU fallbacks visible when combining runs across seeds and datasets."""
-    names = sorted(devices.dropna().unique())
-    return ", ".join(names) or None
 
 
 def summarise(
@@ -242,10 +293,42 @@ def summarise(
     )
 
 
-def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 300) -> None:
+def analyse_run(
+    run_dir: Path, output: Path | None = None, dpi: int = 300, *, audit_profiles: bool = False
+) -> None:
     results = add_tabpfn_reference(load_run(run_dir))
     output = output if output is not None else run_dir
     output.mkdir(parents=True, exist_ok=True)
+    folds = int(results["cv_folds"].iloc[0]) if "cv_folds" in results else None
+    grouped = "cv_group_duplicates" in results and results.cv_group_duplicates.any()
+
+    def report(frame, filename):
+        if folds is not None:
+            frame = frame.assign(cv_folds=folds, cv_group_duplicates=grouped)
+        frame.to_csv(output / filename, index=False)
+
+    def plot_report(fig, filename):
+        if folds is not None:
+            title = fig.texts[0]
+            protocol = "grouped CV" if grouped else "CV"
+            title.set_text(f"{title.get_text()}   ·   {folds}-fold {protocol}")
+        save_figure(fig, output / filename, dpi)
+
+    if folds is not None or audit_profiles:
+        overlap = profile_report(results, reload_data=audit_profiles)
+        if not overlap.empty:
+            report(overlap, "profile_overlap.csv")
+            if overlap.test_rows_matching_train.any():
+                warnings.warn("Identical feature profiles cross CV folds. See profile_overlap.csv.")
+    training = self_training_report(results)
+    if not training.empty:
+        report(training, "self_training_diagnostics.csv")
+    if folds is not None:
+        metrics = [*REPORT_METRICS, "accuracy"]
+        if "mcc" in results:
+            metrics.append("mcc")
+        results = summarize_folds(results, metrics)
+        report(results, "cv_by_seed.csv")
     summaries = []
     dataset_reports = []
     pairwise_reports = []
@@ -257,7 +340,8 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 300) -> No
         deltas = paired_f1(group)
         metadata = [
             column
-            for column in ("n_train", "n_labeled", "n_classes", "minority_class_share")
+            for column in ("n_train", "n_labeled", "n_classes", "minority_class_share",
+                           "fold_f1_std")
             if column in group
         ]
         references_metrics = [
@@ -277,16 +361,17 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 300) -> No
             method="average", ascending=False
         )
         summary = summarise(group, by_dataset, deltas)
+        if folds is not None:
+            summary["mean_fold_f1_std"] = by_dataset["fold_f1_std"].groupby(level="strategy").mean()
         references = group.groupby("strategy")["full_label_reference"].first()
         summary["full_label_reference"] = references
         for metric in references_metrics:
             summary[f"mean_{metric}"] = by_dataset[metric].groupby(level="strategy").mean()
         dataset_deltas = deltas.groupby(level="dataset_name").mean()
         if fraction < 1 and not dataset_deltas.empty:
-            save_figure(
+            plot_report(
                 paired_f1_figure(dataset_deltas, fraction, test_size),
-                output / f"paired_f1_labels_{fraction}_test_{test_size}.png",
-                dpi,
+                f"paired_f1_labels_{fraction}_test_{test_size}.png",
             )
         ranked = summary.dropna(subset=["mean_f1_rank"])
         per_seed, stability = seed_reports(group, ranked.index, deltas)
@@ -300,8 +385,10 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 300) -> No
             pairwise_f1(eligible).assign(label_fraction=fraction, test_size=test_size)
         )
         if len(ranked) > 1:
-            path = output / f"comparison_labels_{fraction}_test_{test_size}.png"
-            save_figure(comparison_figure(ranked, fraction, test_size), path, dpi)
+            plot_report(
+                comparison_figure(ranked, fraction, test_size),
+                f"comparison_labels_{fraction}_test_{test_size}.png",
+            )
         details = by_dataset[["f1_macro", *metadata, *references_metrics]].copy()
         details["full_label_reference"] = details.index.get_level_values("strategy").map(references)
         details["f1_rank"] = by_dataset["f1_rank"]
@@ -324,14 +411,12 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 300) -> No
 
     comparison = pd.concat(summaries, ignore_index=True)
     seed_results = pd.concat(seed_details, ignore_index=True)
-    seed_results.to_csv(output / "seed_scores.csv", index=False)
+    report(seed_results, "seed_scores.csv")
     for test_size, subset in seed_results.groupby("test_size"):
         plot = seed_stability_figure(subset)
         if plot is not None:
-            save_figure(plot, output / f"seed_stability_test_{test_size}.png", dpi)
-    pd.concat(seed_summaries, ignore_index=True).to_csv(
-        output / "seed_stability.csv", index=False
-    )
+            plot_report(plot, f"seed_stability_test_{test_size}.png")
+    report(pd.concat(seed_summaries, ignore_index=True), "seed_stability.csv")
     first = [
         *SETTINGS,
         "strategy",
@@ -340,41 +425,48 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 300) -> No
         "datasets",
         "seeds_per_dataset",
     ]
-    comparison[[*first, *comparison.columns.drop(first)]].to_csv(
-        output / "comparison.csv",
-        index=False,
-    )
+    report(comparison[[*first, *comparison.columns.drop(first)]], "comparison.csv")
+    for test_size, subset in comparison.groupby("test_size"):
+        for name, make_plot in (("coverage", coverage_figure), ("calibration", calibration_figure)):
+            fig = make_plot(subset)
+            if fig is not None:
+                plot_report(fig, f"{name}_test_{test_size}.png")
     if dataset_reports:
         dataset_comparison = pd.concat(dataset_reports, ignore_index=True)
-        dataset_comparison.to_csv(output / "dataset_comparison.csv", index=False)
+        report(dataset_comparison, "dataset_comparison.csv")
         retention, efficiency = retention_reports(dataset_comparison)
-        retention.to_csv(output / "label_efficiency_by_dataset.csv", index=False)
-        efficiency.to_csv(output / "label_efficiency.csv", index=False)
+        report(retention, "label_efficiency_by_dataset.csv")
+        report(efficiency, "label_efficiency.csv")
         thresholds, savings = threshold_reports(retention)
-        thresholds.to_csv(output / "label_thresholds_by_dataset.csv", index=False)
-        savings.to_csv(output / "label_savings.csv", index=False)
+        report(thresholds, "label_thresholds_by_dataset.csv")
+        report(savings, "label_savings.csv")
         for test_size, group in efficiency.groupby("test_size"):
             retention_plot = retention_figure(group)
             if retention_plot is not None:
-                save_figure(retention_plot, output / f"label_retention_test_{test_size}.png", dpi)
+                plot_report(retention_plot, f"label_retention_test_{test_size}.png")
             subset = savings[savings.test_size.eq(test_size)]
             for reference in REFERENCES:
                 plot = savings_figure(subset, reference)
                 if plot is not None:
-                    save_figure(plot, output / f"label_savings_{reference}_test_{test_size}.png", dpi)
-    add_holm(pd.DataFrame(friedman_reports)).to_csv(output / "friedman_f1.csv", index=False)
+                    plot_report(plot, f"label_savings_{reference}_test_{test_size}.png")
+    report(add_holm(pd.DataFrame(friedman_reports)), "friedman_f1.csv")
     # Also control all pairwise claims across budgets, separately from Friedman.
-    add_holm(pd.concat(wilcoxon_reports, ignore_index=True), "_all").to_csv(
-        output / "wilcoxon_f1.csv", index=False
-    )
+    pairs_tested = add_holm(pd.concat(wilcoxon_reports, ignore_index=True), "_all")
+    report(pairs_tested, "wilcoxon_f1.csv")
+    feasibility = wilcoxon_feasibility(pairs_tested)
+    if not feasibility.empty:
+        report(feasibility, "wilcoxon_feasibility.csv")
+        if feasibility.rejection_possible.eq(False).any():
+            warnings.warn(
+                "Too few datasets for any exact Wilcoxon rejection in at least one Holm "
+                "family. See wilcoxon_feasibility.csv."
+            )
     pairs = pd.concat(pairwise_reports, ignore_index=True)
     for test_size, subset in pairs.groupby("test_size"):
         forest = tabpfn_figure(subset, test_size)
         if forest is not None:
-            save_figure(forest, output / f"tabpfn_f1_test_{test_size}.png", dpi)
-    pairs.to_csv(
-        output / "pairwise_f1.csv", index=False
-    )
+            plot_report(forest, f"tabpfn_f1_test_{test_size}.png")
+    report(pairs, "pairwise_f1.csv")
     curve_summaries = []
     for test_size, group in comparison.groupby("test_size"):
         if group["label_fraction"].nunique() > 1:
@@ -393,15 +485,12 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 300) -> No
                     max_label_fraction=budgets[-1],
                 )
             )
-            save_figure(
+            plot_report(
                 label_curve(group, aulc, test_size),
-                output / f"label_curve_test_{test_size}.png",
-                dpi,
+                f"label_curve_test_{test_size}.png",
             )
     if curve_summaries:
-        pd.concat(curve_summaries, ignore_index=True).to_csv(
-            output / "learning_curve_auc.csv", index=False
-        )
+        report(pd.concat(curve_summaries, ignore_index=True), "learning_curve_auc.csv")
 
 
 def main(default_output: Path | None = None) -> None:
@@ -414,10 +503,14 @@ def main(default_output: Path | None = None) -> None:
         help=f"Defaults to {default_output or 'the run directory'}",
     )
     parser.add_argument("--dpi", type=int, default=300)
+    parser.add_argument(
+        "--audit-profiles", action="store_true",
+        help="Reload OpenML datasets to audit CV runs with test indices but no profile IDs.",
+    )
     args = parser.parse_args()
     try:
-        analyse_run(args.run_dir, args.output, args.dpi)
-    except (OSError, ValueError, KeyError) as exc:
+        analyse_run(args.run_dir, args.output, args.dpi, audit_profiles=args.audit_profiles)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
         parser.exit(1, f"Analysis failed: {exc}\n")
 
 

@@ -105,6 +105,31 @@ def wilcoxon_pairs(scores: pd.DataFrame) -> pd.DataFrame:
     return add_holm(pd.DataFrame(rows, columns=columns))
 
 
+def wilcoxon_feasibility(pairs: pd.DataFrame) -> pd.DataFrame:
+    """Best possible first Holm rejection with exact two-sided signed ranks.
+
+    The most favorable case has no zeros and all signs agree. This bound
+    concerns the whole family, not the adjusted p-value of an individual pair.
+    """
+    rows = []
+    if pairs.empty:
+        return pd.DataFrame()
+    families = [*pairs.groupby("label_fraction"), (None, pairs)]
+    for fraction, family in families:
+        n = int(family.datasets.max())
+        m = len(family)
+        exact = 2 <= n <= 100
+        threshold = ALPHA / m
+        minimum = 2.0 ** (1 - n) if exact else np.nan
+        rows.append(dict(
+            family="all" if fraction is None else "budget",
+            label_fraction=fraction, datasets=n, comparisons=m, alpha=ALPHA,
+            first_holm_threshold=threshold, min_exact_p=minimum,
+            rejection_possible=minimum <= threshold if exact else None,
+        ))
+    return pd.DataFrame(rows)
+
+
 def friedman_test(scores: pd.DataFrame) -> dict[str, int | float | str]:
     """Test exchangeability of strategies within complete dataset blocks."""
     n, k = scores.shape

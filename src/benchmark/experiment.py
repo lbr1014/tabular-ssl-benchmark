@@ -5,6 +5,8 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
+from utils.partitions import format_fraction, validate_fold
+
 def _ssl_params_digest(
     params: dict[str, Any],
 ) -> str:
@@ -21,11 +23,6 @@ def _ssl_params_digest(
     ).hexdigest()[:8]
 
 
-def _format_fraction(value: float) -> str:
-    """Preserve distinct configured fractions in experiment identifiers."""
-    return repr(float(value)).removesuffix(".0")
-
-
 @dataclass(frozen=True)
 class ExperimentConfig:
     """Configuration for a single benchmark experiment."""
@@ -39,9 +36,13 @@ class ExperimentConfig:
 
     test_size: float = 0.2
     ssl_params: dict[str, Any] = field(default_factory=dict)
+    cv_folds: int | None = None
+    fold: int | None = None
+    cv_group_duplicates: bool = False
 
     def __post_init__(self) -> None:
         """Validate the configuration parameters."""
+        validate_fold(self.test_size, self.cv_folds, self.fold, self.cv_group_duplicates)
         if not 0 < self.label_fraction <= 1:
             raise ValueError(
                 "label_fraction must be in the interval (0, 1]."
@@ -75,9 +76,11 @@ class ExperimentConfig:
             f"{self.dataset_name}"
             f"__model-{model_identifier}"
             f"__ssl-{ssl_identifier}"
-            f"__lf-{_format_fraction(self.label_fraction)}"
-            f"__test-{_format_fraction(self.test_size)}"
+            f"__lf-{format_fraction(self.label_fraction)}"
+            f"__test-{format_fraction(self.test_size)}"
             f"__seed-{self.seed}"
+            + (f"__cv-{self.cv_folds}__fold-{self.fold}" if self.cv_folds else "")
+            + ("__grouped" if self.cv_group_duplicates else "")
         )
 
 @dataclass

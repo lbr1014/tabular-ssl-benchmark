@@ -101,6 +101,17 @@ class SelfTrainingMethod(SSLMethod):
         self, *, model: BenchmarkClassifier, x_labeled: FeatureMatrix,
         y_labeled: TargetArray, x_unlabeled: FeatureMatrix,
     ) -> tuple[BenchmarkClassifier, int]:
+        fitted, covered, _ = self.fit_with_diagnostics(
+            model=model, x_labeled=x_labeled, y_labeled=y_labeled, x_unlabeled=x_unlabeled
+        )
+        return fitted, covered
+
+    def fit_with_diagnostics(
+        self, *, model: BenchmarkClassifier, x_labeled: FeatureMatrix,
+        y_labeled: TargetArray, x_unlabeled: FeatureMatrix,
+    ) -> tuple[BenchmarkClassifier, int, dict[str, object]]:
+        """Record accepted counts for each attempted pseudo-labeling round."""
+        accepted = []
         current_x = np.asarray(x_labeled).copy()
         current_y = np.asarray(y_labeled).copy()
         remaining_x = np.asarray(x_unlabeled).copy()
@@ -116,7 +127,8 @@ class SelfTrainingMethod(SSLMethod):
             confidence = probabilities.max(axis=1)
             selected = confidence >= self.confidence_threshold
 
-            if not np.any(selected):
+            accepted.append(int(np.count_nonzero(selected)))
+            if not accepted[-1]:
                 break
 
             predicted_indices = probabilities[selected].argmax(axis=1)
@@ -135,4 +147,12 @@ class SelfTrainingMethod(SSLMethod):
 
             model.fit(current_x, current_y)
 
-        return model, len(x_unlabeled) - len(remaining_x)
+        if not len(x_unlabeled):
+            reason = "no_unlabeled"
+        elif not len(remaining_x):
+            reason = "all_labeled"
+        elif accepted[-1] == 0:
+            reason = "below_threshold"
+        else:
+            reason = "max_iterations"
+        return model, sum(accepted), {"accepted": accepted, "stop_reason": reason}

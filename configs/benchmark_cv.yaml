@@ -1,0 +1,24 @@
+# Stratified 5-fold cross-validation. Each seed repeats all five folds.
+# The nominal test share is 1 / cv_folds. Do not set test_size separately.
+cv_folds: 5
+seeds: [1]
+label_fractions: [0.05, 0.10, 0.20, 0.50, 1.00]
+
+models:
+  - logistic_regression
+  - random_forest
+  - tabpfn_v2
+
+ssl_methods:
+  - name: supervised
+  - name: self_training
+    params:
+      confidence_threshold: 0.95
+      max_iterations: 10
+  - name: label_spreading
+    requires_base_model: false
+    params:
+      kernel: knn
+      n_neighbors: 7
+      alpha: 0.2
+      max_iterations: 30

@@ -73,7 +73,9 @@ class BenchmarkConfig:
     ssl_methods: tuple[SSLMethodConfig, ...]
     label_fractions: tuple[float, ...]
     seeds: tuple[int, ...]
-    test_size: float = 0.2
+    test_size: float | None = None
+    cv_folds: int | None = None
+    cv_group_duplicates: bool = False
 
     def __post_init__(self) -> None:
         """Validate benchmark-wide experimental settings."""
@@ -81,6 +83,17 @@ class BenchmarkConfig:
         self._validate_ssl_methods()
         self._validate_label_fractions()
         self._validate_seeds()
+        if type(self.cv_group_duplicates) is not bool:
+            raise TypeError("cv_group_duplicates must be a boolean.")
+        if self.cv_group_duplicates and self.cv_folds is None:
+            raise ValueError("cv_group_duplicates requires cv_folds.")
+        if self.cv_folds is not None:
+            if type(self.cv_folds) is not int or self.cv_folds < 2:
+                raise ValueError("cv_folds must be an integer of at least 2.")
+            if self.test_size is not None and self.test_size != 1 / self.cv_folds:
+                raise ValueError("Omit test_size for CV or set it to 1 / cv_folds.")
+        if self.test_size is None:
+            object.__setattr__(self, "test_size", 1 / self.cv_folds if self.cv_folds else 0.2)
         self._validate_test_size()
 
     def _validate_models(self) -> None:

@@ -85,7 +85,7 @@ def run_and_save_benchmark(
 ) -> BenchmarkRunArtifacts:
     """Execute a benchmark and persist all run artifacts.
     The benchmark is executed from validated configuration, run-level
-    metadata is created from the completed results, and all reproducibility
+    metadata is captured before execution, and all reproducibility
     artifacts are persisted in the requested output directory.
 
     Args:
@@ -97,14 +97,14 @@ def run_and_save_benchmark(
     Returns:
         BenchmarkRunArtifacts: Paths to the persisted benchmark artifacts.
     """
+    # Capture the revision before model fitting, which can run for hours.
+    metadata = create_run_metadata(n_experiments=0)
     results = run_benchmark(
         datasets=datasets,
         benchmark=benchmark,
     )
 
-    metadata = create_run_metadata(
-        n_experiments=len(results),
-    )
+    metadata = replace(metadata, n_experiments=len(results))
 
     return save_benchmark_run(
         results=results,

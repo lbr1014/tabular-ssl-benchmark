@@ -214,6 +214,8 @@ def comparison_figure(summary, fraction, test_size):
             x, -1, title, ha=align, va="center", color=MUTED, weight="bold", fontsize=10
         )
     gaps = (rows["mean_f1_macro"].max() - rows["mean_f1_macro"]) * 100
+    close = gaps.gt(1e-8) & gaps.lt(0.005)
+    precision = 5 if close.any() else 4
     scale = max(gaps.max(), 0.01)
     best_rank = rows["mean_f1_rank"].min()
     fastest = rows["mean_total_time_s"].min()
@@ -235,7 +237,8 @@ def comparison_figure(summary, fraction, test_size):
         if gap > 1e-8:
             ax.barh(i, 15 * gap / scale, left=38, height=0.25, color="#8EAAC3")
             ax.text(
-                60, i, f"{gap:.2f}", ha="right", va="center", color=MUTED, fontsize=10
+                60, i, "<0.01" if gap < 0.005 else f"{gap:.2f}",
+                ha="right", va="center", color=MUTED, fontsize=10
             )
         else:
             ax.text(
@@ -252,7 +255,7 @@ def comparison_figure(summary, fraction, test_size):
             f"{time * 1000:,.1f} ms" if time >= 0.0001 else f"{time * 1000:.2g} ms"
         )
         for x, value, best in [
-            (35, f"{row['mean_f1_macro']:.4f}", gap <= 1e-8),
+            (35, f"{row['mean_f1_macro']:.{precision}f}", gap <= 1e-8),
             (
                 75,
                 f"{row['mean_f1_rank']:.2f}",
@@ -283,6 +286,62 @@ def comparison_figure(summary, fraction, test_size):
             color=MUTED,
             fontsize=9,
         )
+    return fig
+
+
+def coverage_figure(comparison):
+    """Share of the unlabeled pool accepted by Self-Training."""
+    data = comparison.loc[
+        comparison.strategy.str.startswith("self_training / ")
+        & comparison.label_fraction.lt(1)
+        & comparison.mean_ssl_coverage.notna()
+    ]
+    if data.empty:
+        return None
+    fig = figure(7.5, 3.8, "Self-training coverage")
+    ax = fig.subplots()
+    style(ax, "y")
+    for name, group in data.groupby("strategy"):
+        group = group.sort_values("label_fraction")
+        ax.plot(group.label_fraction, 100 * group.mean_ssl_coverage, "o-",
+                color=color(name), label=label(name).removesuffix(" + self-training"))
+    budgets = sorted(data.label_fraction.unique())
+    ax.set_xticks(budgets, [f"{b:.0%}" for b in budgets])
+    ax.set(ylim=(-3, 103), ylabel="Accepted (%)", xlabel="Labeled data")
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.21), ncol=3, frameon=False)
+    return fig
+
+
+def calibration_figure(comparison):
+    """Supervised vs Self-Training on the same classifier and budget."""
+    names = set(comparison.strategy)
+    models = sorted(
+        name.split(" / ")[1] for name in names
+        if name.startswith("supervised / ")
+        and name.replace("supervised / ", "self_training / ") in names
+    )
+    if not models:
+        return None
+    fig = figure(10, 4.1, "Probability quality   ·   Lower is better")
+    axes = fig.subplots(1, 3)
+    metrics = [("mean_ece", "ECE"), ("mean_nll", "Log loss"), ("mean_brier_score", "Brier")]
+    budgets = sorted(comparison.label_fraction.unique())
+    for ax, (metric, title) in zip(axes, metrics):
+        style(ax, "y")
+        ax.set_title(title, fontsize=11, color=INK)
+        ax.set_xscale("log")
+        ax.set_xticks(budgets, [f"{b:.0%}" for b in budgets])
+        ax.minorticks_off()
+        for model in models:
+            for method, line in [("supervised", "o-"), ("self_training", "s--")]:
+                name = f"{method} / {model}"
+                rows = comparison[comparison.strategy.eq(name)].sort_values("label_fraction")
+                ax.plot(rows.label_fraction, rows[metric], line, color=color(name),
+                        markersize=4, label=label(name).replace(" + self-training", " + ST"))
+    axes[1].set_xlabel("Labeled data")
+    fig.legend(*axes[0].get_legend_handles_labels(), loc="lower center",
+               ncol=len(models), frameon=False, fontsize=9)
+    fig.get_layout_engine().set(rect=(0, 0.14, 1, 0.86))
     return fig
 
 

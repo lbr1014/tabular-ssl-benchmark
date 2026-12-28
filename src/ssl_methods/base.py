@@ -44,6 +44,16 @@ class SSLMethod(ABC):
             model=model, x_labeled=x_labeled, y_labeled=y_labeled, x_unlabeled=x_unlabeled,
         ), None
 
+    def fit_with_diagnostics(
+        self, *, model: BenchmarkClassifier | None, x_labeled: FeatureMatrix,
+        y_labeled: TargetArray, x_unlabeled: FeatureMatrix,
+    ) -> tuple[BenchmarkClassifier, int | None, dict[str, Any] | None]:
+        """Include an optional iteration trace without storing state on the method."""
+        fitted, covered = self.fit_with_coverage(
+            model=model, x_labeled=x_labeled, y_labeled=y_labeled, x_unlabeled=x_unlabeled
+        )
+        return fitted, covered, None
+
     @abstractmethod
     def fit(
         self,
