@@ -8,7 +8,7 @@ model, SSL method, label fraction, random seed, and test split combinations.
 from dataclasses import dataclass
 from itertools import product
 
-from config.models import BenchmarkConfig, DatasetConfig, SSLMethodConfig
+from config.models import BenchmarkConfig, DatasetConfig, SSLMethodConfig, validate_dataset_catalogue
 from utils.partitions import format_fraction, validate_fold
 
 
@@ -69,6 +69,7 @@ def generate_experiment_matrix(
         benchmark=benchmark,
     )
 
+    validate_dataset_catalogue(datasets)
     enabled_datasets = tuple(
         dataset
         for dataset in datasets

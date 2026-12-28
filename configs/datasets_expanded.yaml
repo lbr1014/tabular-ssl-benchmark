@@ -1,0 +1,24 @@
+# 20 dataset catalogue used by the benchmark 
+datasets:
+  - {name: iris, openml_id: 61}
+  - {name: breast-w, openml_id: 15}
+  - {name: diabetes, openml_id: 37}
+  - {name: credit-g, openml_id: 31}
+  - {name: tic-tac-toe, openml_id: 50}
+  - {name: blood-transfusion-service-center, openml_id: 1464}
+  - {name: vehicle, openml_id: 54}
+
+  # Additional tasks selected from OpenML-CC18.
+  - {name: balance-scale, openml_id: 11}
+  - {name: mfeat-fourier, openml_id: 14}
+  - {name: cmc, openml_id: 23}
+  - {name: credit-approval, openml_id: 29}
+  - {name: pc4, openml_id: 1049}
+  - {name: banknote-authentication, openml_id: 1462}
+  - {name: ilpd, openml_id: 1480}
+  - {name: qsar-biodeg, openml_id: 1494}
+  - {name: wdbc, openml_id: 1510}
+  - {name: dresses-sales, openml_id: 23381}
+  - {name: car, openml_id: 40975}
+  - {name: steel-plates-fault, openml_id: 40982}
+  - {name: climate-model-simulation-crashes, openml_id: 40994}

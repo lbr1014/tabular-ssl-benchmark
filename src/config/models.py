@@ -36,6 +36,24 @@ class DatasetConfig:
         if not isinstance(self.enabled, bool):
             raise TypeError("enabled must be a boolean.")
 
+def validate_dataset_catalogue(datasets: tuple[DatasetConfig, ...]) -> None:
+    """Prevent aliases from counting the same OpenML dataset as two tasks."""
+    names = set()
+    sources = {}
+    for dataset in datasets:
+        if dataset.name in names:
+            raise ValueError("Dataset names must be unique.")
+        names.add(dataset.name)
+        if not dataset.enabled:
+            continue
+        if dataset.openml_id in sources:
+            raise ValueError(
+                f"Duplicate active OpenML ID {dataset.openml_id} for "
+                f"{sources[dataset.openml_id]!r} and {dataset.name!r}."
+            )
+        sources[dataset.openml_id] = dataset.name
+
+
 @dataclass(frozen=True)
 class SSLMethodConfig:
     """Configuration for a semi-supervised learning strategy.

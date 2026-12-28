@@ -9,7 +9,7 @@ from typing import Any
 
 import yaml
 
-from config.models import BenchmarkConfig, DatasetConfig, SSLMethodConfig
+from config.models import BenchmarkConfig, DatasetConfig, SSLMethodConfig, validate_dataset_catalogue
 
 
 def load_dataset_configs(
@@ -47,13 +47,7 @@ def load_dataset_configs(
         for index, item in enumerate(raw_datasets)
     )
 
-    names = [dataset.name for dataset in datasets]
-
-    if len(names) != len(set(names)):
-        raise ValueError(
-            "Dataset names must be unique."
-        )
-
+    validate_dataset_catalogue(datasets)
     return datasets
 
 
