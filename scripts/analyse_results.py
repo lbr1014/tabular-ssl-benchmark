@@ -3,22 +3,26 @@
 import argparse
 import json
 import re
-from itertools import cycle
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from matplotlib.backends.backend_agg import FigureCanvasAgg
-from matplotlib.figure import Figure
-from matplotlib.ticker import FixedLocator, FuncFormatter, MaxNLocator, PercentFormatter
 
+from analysis.comparisons import PAIR, add_tabpfn_reference, pairwise_f1
+from analysis.figures import (
+    REFERENCES, comparison_figure, label_curve, paired_f1_figure, retention_figure,
+    save_figure, savings_figure, seed_stability_figure, tabpfn_figure,
+)
+from analysis.label_efficiency import retention_reports, threshold_reports
+from analysis.seed_stability import F1_RANK_DECIMALS, seed_reports
+from analysis.statistics import TIE_TOLERANCE, add_holm, friedman_test, wilcoxon_pairs
+from analysis.validation import validate_run_metadata
 from benchmark.experiment import ExperimentConfig
 from config.matrix import generate_experiment_matrix
 from config.models import BenchmarkConfig, DatasetConfig, SSLMethodConfig
 from ssl_methods.factory import create_ssl_method
 
 
-PAIR = ["dataset_name", "label_fraction", "seed", "test_size"]
 SETTINGS = ["label_fraction", "test_size"]
 METRICS = [
     "accuracy",
@@ -31,8 +35,6 @@ METRICS = [
     "fit_time",
     "predict_time",
 ]
-F1_RANK_DECIMALS = 10
-TIE_TOLERANCE = 1e-10
 REPORT_METRICS = {
     "f1_macro": "mean_f1_macro",
     "auprc": "mean_auprc",
@@ -80,15 +82,17 @@ def load_run(run_dir: Path) -> pd.DataFrame:
             seed=spec.seed,
             test_size=spec.test_size,
         )
-        expected[experiment.experiment_id] = spec
+        expected[experiment.experiment_id] = (spec, experiment.ssl_params)
     seen = set()
     partitions = {}
     test_partitions = {}
     for record in records:
         experiment_id = record["experiment_id"]
-        spec = expected.get(experiment_id)
-        if experiment_id in seen or spec is None:
+        if experiment_id in seen or experiment_id not in expected:
             raise ValueError(f"Duplicate or unexpected experiment: {experiment_id}")
+        spec, expected_params = expected[experiment_id]
+        if record.get("ssl_params") != expected_params:
+            raise ValueError(f"Mismatched SSL parameters: {experiment_id}")
         seen.add(experiment_id)
         observed = (
             *(record[key] for key in PAIR),
@@ -135,6 +139,7 @@ def load_run(run_dir: Path) -> pd.DataFrame:
     if metadata["n_experiments"] != len(records):
         raise ValueError("Metadata experiment count does not match results.")
 
+    validate_run_metadata(records)
     results = pd.DataFrame.from_records(records)
     if not np.isfinite(results[METRICS].to_numpy(dtype=float)).all():
         raise ValueError("Results contain missing or non-finite metrics.")
@@ -172,6 +177,8 @@ def paired_f1(results: pd.DataFrame) -> pd.DataFrame:
     """Compare Self-Training with its supervised classifier at the same budget."""
     split = ["dataset_name", "seed"]
     scores = results.pivot(index=split, columns="strategy", values="f1_macro")
+    if results["label_fraction"].eq(1).all():
+        return pd.DataFrame(index=scores.index)
     deltas = {}
     for row in (
         results[["strategy", "ssl_method", "model_name"]].drop_duplicates().itertuples()
@@ -193,6 +200,12 @@ def ranked_scores(group: pd.DataFrame, by_dataset: pd.DataFrame) -> pd.Series:
     return scores
 
 
+def execution_devices(devices: pd.Series) -> str | None:
+    """Keep CPU fallbacks visible when combining runs across seeds and datasets."""
+    names = sorted(devices.dropna().unique())
+    return ", ".join(names) or None
+
+
 def summarise(
     results: pd.DataFrame, by_dataset: pd.DataFrame, deltas: pd.DataFrame
 ) -> pd.DataFrame:
@@ -212,7 +225,7 @@ def summarise(
     summary["seeds_per_dataset"] = results["seed"].nunique()
     summary["execution_device"] = results.groupby("strategy")[
         "execution_device"
-    ].first()
+    ].agg(execution_devices)
     if not deltas.empty:
         by_dataset_delta = deltas.groupby(level="dataset_name")
         means = by_dataset_delta.mean()
@@ -229,268 +242,36 @@ def summarise(
     )
 
 
-def strategy_label(strategy, separator=" · "):
-    method, _, model = strategy.partition(" / ")
-    method_label = {"self_training": "Self-training"}.get(
-        method, method.replace("_", " ").capitalize()
-    )
-    model_label = {"tabpfn_v2": "TabPFN v2"}.get(model, model.replace("_", " "))
-    return separator.join(filter(None, (method_label, model_label)))
-
-
-def style_axis(ax, *, grid_axis="x"):
-    ax.spines[["top", "right"]].set_visible(False)
-    ax.spines[["left", "bottom"]].set_color("#CBD5E1")
-    ax.tick_params(length=0, pad=6, labelcolor="#334155", labelsize=9)
-    ax.set_axisbelow(True)
-    ax.grid(axis=grid_axis, color="#E2E8F0", linewidth=0.8)
-
-
-def save_figure(fig, path, dpi):
-    fig.savefig(path, dpi=dpi)
-    fig.savefig(path.with_suffix(".pdf"))
-
-
-def paired_f1_figure(dataset_deltas, fraction, test_size, path, dpi):
-    changes = dataset_deltas * 100
-    fig = Figure(
-        figsize=(2.0 + 2.8 * len(changes.columns), max(3.6, 0.28 * len(changes) + 2.2)),
-        layout="constrained",
-    )
-    FigureCanvasAgg(fig)
-    axes = fig.subplots(
-        1, len(changes.columns), sharex=True, sharey=True, squeeze=False
-    )
-    positions = np.arange(len(changes))
-    mean_position = len(changes) + 0.35
-    limit = max(changes.abs().max().max() * 1.12, 0.1)
-    for ax, (strategy, values) in zip(axes[0], changes.items()):
-        ax.set_title(
-            strategy_label(strategy, "\n"), fontsize=10, fontweight="bold", pad=23
-        )
-        ax.text(
-            0.5,
-            1.025,
-            "vs. same classifier, same label budget",
-            transform=ax.transAxes,
-            ha="center",
-            va="bottom",
-            color="#475569",
-            fontsize=8,
-        )
-        style_axis(ax, grid_axis="y")
-        ax.axhline(len(changes) - 0.25, color="#CBD5E1", linewidth=0.8)
-        ax.axvline(0, color="#475569", linewidth=1, linestyle="--")
-        ax.scatter(values, positions, color="#285F91", zorder=3)
-        mean = values.mean()
-        if values.count() > 1:
-            leave_one_out = (values.sum() - values) / (values.count() - 1)
-            ax.hlines(
-                mean_position,
-                leave_one_out.min(),
-                leave_one_out.max(),
-                linewidth=2,
-                color="#AD4E13",
-                zorder=3,
-            )
-        ax.scatter(mean, mean_position, marker="D", color="#AD4E13", zorder=4)
-        ax.annotate(
-            f"{mean:+.2f}",
-            (mean, mean_position),
-            xytext=(0, -8),
-            textcoords="offset points",
-            ha="center",
-            va="top",
-            color="#8F3C0D",
-            fontsize=9,
-            fontweight="bold",
-        )
-        ax.xaxis.set_major_locator(MaxNLocator(nbins=5, symmetric=True))
-        ax.xaxis.set_major_formatter(
-            FuncFormatter(lambda value, _: f"{value:+g}" if value else "0")
-        )
-    axes[0, 0].set_yticks([*positions, mean_position], [*changes.index, "Dataset mean"])
-    axes[0, 0].set(xlim=(-limit, limit), ylim=(mean_position + 0.85, -0.6))
-    fig.suptitle(
-        "Paired differences in macro F1\n"
-        f"{len(changes)} datasets · {fraction * 100:g}% labeled training data · "
-        f"{test_size * 100:g}% test split",
-        fontsize=14,
-        fontweight="bold",
-    )
-    note = "Points: datasets · Diamonds: mean"
-    if len(changes) > 1:
-        note += " · Bars: range of means after omitting one dataset at a time"
-    fig.supxlabel(f"Self-Training minus supervised (percentage points)\n{note}", fontsize=9)
-    save_figure(fig, path, dpi)
-
-
-def comparison_figure(summary, deltas, fraction, test_size, path, dpi):
-    fig = Figure(
-        figsize=(16 if not deltas.empty else 10, max(4.8, 0.36 * len(summary) + 2.5)),
-        layout="constrained",
-    )
-    FigureCanvasAgg(fig)
-    axes = fig.subplots(
-        1,
-        3 if not deltas.empty else 2,
-        gridspec_kw={
-            "width_ratios": [1, 1, 1.65] if not deltas.empty else [1, 1],
-        },
-    )
-    fig.suptitle(
-        "Predictive performance and runtime by strategy\n"
-        f"{fraction * 100:g}% labeled training data · {test_size * 100:g}% test split",
-        fontsize=14,
-        fontweight="bold",
-    )
-    ranks, cost = axes[:2]
-    ranks.plot(summary["mean_f1_rank"], range(len(summary)), "o", color="#285F91")
-    ranks.invert_yaxis()
-    ranks.set_xlim(0.75, len(summary) + 0.25)
-    ranks.set_title("(a) Mean macro F1 rank", loc="left", fontweight="bold")
-    ranks.set_xlabel("Mean dataset rank (1 = best)")
-    style_axis(ranks)
-
-    times = summary["mean_total_time_s"]
-    scores = summary["mean_f1_macro"]
-    by_time = scores.groupby(times).max().sort_index()
-    frontier = by_time[by_time.gt(by_time.cummax().shift(fill_value=-np.inf))]
-    cost.plot(
-        frontier.index,
-        frontier,
-        color="#AD4E13",
-        linestyle="--",
-        marker="o",
-        markersize=13,
-        linewidth=1.4,
-        label="Pareto frontier",
-        zorder=2,
-    )
-    cost.scatter(
-        times,
-        scores,
-        color="#285F91",
-        s=105,
-        zorder=3,
-    )
-    for position, (time, f1) in enumerate(zip(times, scores), start=1):
-        cost.annotate(
-            str(position),
-            (time, f1),
-            ha="center",
-            va="center",
-            fontsize=8,
-            color="white",
-        )
-    ranks.set_yticks(
-        range(len(summary)),
-        [f"{i}. {strategy_label(label)}" for i, label in enumerate(summary.index, 1)],
-    )
-    if times.gt(0).all():
-        cost.set_xscale("log")
-    cost.set_title("(b) Macro F1 vs. runtime", loc="left", fontweight="bold")
-    time_axis = "Mean fit + predict time (s)"
-    if times.gt(0).all():
-        time_axis += " · log scale"
-    cost.set(xlabel=time_axis, ylabel="Mean macro F1")
-    cost.margins(x=0.14, y=0.15)
-    style_axis(cost, grid_axis="both")
-    cost.legend(loc="lower left", frameon=False, fontsize=8)
-
-    if not deltas.empty:
-        ax = axes[2]
-        limit = max(deltas.abs().to_numpy().max() * 100, 0.01)
-        heat = ax.imshow(
-            deltas * 100, cmap="BrBG", vmin=-limit, vmax=limit, aspect="auto"
-        )
-        ax.set_yticks(range(len(deltas)), deltas.index)
-        ax.set_xticks(
-            range(len(deltas.columns)),
-            [strategy_label(column, "\n") for column in deltas],
-        )
-        ax.tick_params(length=0, labelsize=8, pad=6)
-        ax.spines[:].set_visible(False)
-        ax.set_title("(c) Paired differences by dataset", loc="left", fontweight="bold")
-        for row, values in enumerate(deltas.to_numpy() * 100):
-            for col, value in enumerate(values):
-                color = "white" if abs(value) > 0.62 * limit else "#243447"
-                ax.text(
-                    col, row, f"{value:+.2f}", ha="center", va="center", color=color
-                )
-        fig.colorbar(heat, ax=ax, label="Macro F1 change (percentage points)")
-    save_figure(fig, path, dpi)
-
-
-def label_curve(summary, aulc, test_size, path, dpi):
-    fig = Figure(figsize=(10, 4.8), layout="constrained")
-    FigureCanvasAgg(fig)
-    ax = fig.subplots()
-    for (strategy, area), marker, line_style in zip(
-        aulc["aulc_f1"].sort_values(ascending=False).items(),
-        cycle(("o", "s", "^", "D", "P", "v", "X")),
-        cycle(("-", "--", ":", "-.")),
-    ):
-        rows = summary.loc[summary["strategy"].eq(strategy)].sort_values(
-            "label_fraction"
-        )
-        ax.plot(
-            rows["label_fraction"],
-            rows["mean_f1_macro"],
-            marker=marker,
-            markerfacecolor="none",
-            linestyle=line_style,
-            linewidth=1.8,
-            clip_on=False,
-            label=f"{strategy_label(strategy)} ({area:.3f})",
-        )
-    budgets = sorted(summary["label_fraction"].unique())
-    if len(budgets) <= 8:
-        ax.xaxis.set_major_locator(FixedLocator(budgets))
-    ax.xaxis.set_major_formatter(PercentFormatter(1))
-    low, high = ax.get_ylim()
-    ax.set_ylim(max(0, low), min(1, high))
-    ax.set(
-        xlabel="Labeled share of training data",
-        ylabel="Mean macro F1",
-    )
-    fig.suptitle(
-        "Learning curves by labeling budget",
-        fontsize=14,
-        fontweight="bold",
-    )
-    ax.set_title(
-        f"{test_size * 100:g}% test split", loc="left", fontsize=10, color="#475569"
-    )
-    style_axis(ax, grid_axis="both")
-    ax.legend(
-        loc="upper left",
-        bbox_to_anchor=(1.03, 1),
-        frameon=False,
-        title="Strategy (normalized area under curve)",
-        fontsize=9,
-        title_fontsize=9,
-    )
-    save_figure(fig, path, dpi)
-
-
-def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 160) -> None:
-    results = load_run(run_dir)
+def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 300) -> None:
+    results = add_tabpfn_reference(load_run(run_dir))
     output = output if output is not None else run_dir
     output.mkdir(parents=True, exist_ok=True)
     summaries = []
     dataset_reports = []
+    pairwise_reports = []
+    friedman_reports = []
+    wilcoxon_reports = []
+    seed_details = []
+    seed_summaries = []
     for (fraction, test_size), group in results.groupby(SETTINGS):
         deltas = paired_f1(group)
         metadata = [
             column
-            for column in ("n_train", "n_classes", "minority_class_share")
+            for column in ("n_train", "n_labeled", "n_classes", "minority_class_share")
             if column in group
         ]
+        references_metrics = [
+            "full_label_f1", "f1_delta_vs_full", "tabpfn_f1", "f1_delta_vs_tabpfn"
+        ]
         by_dataset = group.groupby(["dataset_name", "strategy"])[
-            [*REPORT_METRICS, *metadata, "full_label_f1", "f1_delta_vs_full"]
+            [*REPORT_METRICS, *metadata, *references_metrics]
         ].mean()
         scores = ranked_scores(group, by_dataset)
+        friedman_reports.append({
+            "label_fraction": fraction,
+            "test_size": test_size,
+            **friedman_test(scores.unstack()),
+        })
         by_dataset["ranked_score"] = scores
         by_dataset["f1_rank"] = scores.groupby(level="dataset_name").rank(
             method="average", ascending=False
@@ -498,23 +279,30 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 160) -> No
         summary = summarise(group, by_dataset, deltas)
         references = group.groupby("strategy")["full_label_reference"].first()
         summary["full_label_reference"] = references
-        summary["mean_full_label_f1"] = by_dataset["full_label_f1"].groupby(level="strategy").mean()
-        summary["mean_f1_delta_vs_full"] = by_dataset["f1_delta_vs_full"].groupby(level="strategy").mean()
+        for metric in references_metrics:
+            summary[f"mean_{metric}"] = by_dataset[metric].groupby(level="strategy").mean()
         dataset_deltas = deltas.groupby(level="dataset_name").mean()
-        if not dataset_deltas.empty:
-            paired_f1_figure(
-                dataset_deltas,
-                fraction,
-                test_size,
+        if fraction < 1 and not dataset_deltas.empty:
+            save_figure(
+                paired_f1_figure(dataset_deltas, fraction, test_size),
                 output / f"paired_f1_labels_{fraction}_test_{test_size}.png",
                 dpi,
             )
         ranked = summary.dropna(subset=["mean_f1_rank"])
+        per_seed, stability = seed_reports(group, ranked.index, deltas)
+        seed_details.append(per_seed)
+        seed_summaries.append(stability)
+        eligible = by_dataset["f1_macro"].unstack().loc[:, ranked.index]
+        wilcoxon_reports.append(
+            wilcoxon_pairs(eligible).assign(label_fraction=fraction, test_size=test_size)
+        )
+        pairwise_reports.append(
+            pairwise_f1(eligible).assign(label_fraction=fraction, test_size=test_size)
+        )
         if len(ranked) > 1:
             path = output / f"comparison_labels_{fraction}_test_{test_size}.png"
-            paired = dataset_deltas.columns.intersection(ranked.index, sort=False)
-            comparison_figure(ranked, dataset_deltas[paired], fraction, test_size, path, dpi)
-        details = by_dataset[["f1_macro", *metadata, "full_label_f1", "f1_delta_vs_full"]].copy()
+            save_figure(comparison_figure(ranked, fraction, test_size), path, dpi)
+        details = by_dataset[["f1_macro", *metadata, *references_metrics]].copy()
         details["full_label_reference"] = details.index.get_level_values("strategy").map(references)
         details["f1_rank"] = by_dataset["f1_rank"]
         details["f1_gap_to_best"] = (
@@ -535,6 +323,15 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 160) -> No
         )
 
     comparison = pd.concat(summaries, ignore_index=True)
+    seed_results = pd.concat(seed_details, ignore_index=True)
+    seed_results.to_csv(output / "seed_scores.csv", index=False)
+    for test_size, subset in seed_results.groupby("test_size"):
+        plot = seed_stability_figure(subset)
+        if plot is not None:
+            save_figure(plot, output / f"seed_stability_test_{test_size}.png", dpi)
+    pd.concat(seed_summaries, ignore_index=True).to_csv(
+        output / "seed_stability.csv", index=False
+    )
     first = [
         *SETTINGS,
         "strategy",
@@ -548,10 +345,36 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 160) -> No
         index=False,
     )
     if dataset_reports:
-        pd.concat(dataset_reports, ignore_index=True).to_csv(
-            output / "dataset_comparison.csv",
-            index=False,
-        )
+        dataset_comparison = pd.concat(dataset_reports, ignore_index=True)
+        dataset_comparison.to_csv(output / "dataset_comparison.csv", index=False)
+        retention, efficiency = retention_reports(dataset_comparison)
+        retention.to_csv(output / "label_efficiency_by_dataset.csv", index=False)
+        efficiency.to_csv(output / "label_efficiency.csv", index=False)
+        thresholds, savings = threshold_reports(retention)
+        thresholds.to_csv(output / "label_thresholds_by_dataset.csv", index=False)
+        savings.to_csv(output / "label_savings.csv", index=False)
+        for test_size, group in efficiency.groupby("test_size"):
+            retention_plot = retention_figure(group)
+            if retention_plot is not None:
+                save_figure(retention_plot, output / f"label_retention_test_{test_size}.png", dpi)
+            subset = savings[savings.test_size.eq(test_size)]
+            for reference in REFERENCES:
+                plot = savings_figure(subset, reference)
+                if plot is not None:
+                    save_figure(plot, output / f"label_savings_{reference}_test_{test_size}.png", dpi)
+    add_holm(pd.DataFrame(friedman_reports)).to_csv(output / "friedman_f1.csv", index=False)
+    # Also control all pairwise claims across budgets, separately from Friedman.
+    add_holm(pd.concat(wilcoxon_reports, ignore_index=True), "_all").to_csv(
+        output / "wilcoxon_f1.csv", index=False
+    )
+    pairs = pd.concat(pairwise_reports, ignore_index=True)
+    for test_size, subset in pairs.groupby("test_size"):
+        forest = tabpfn_figure(subset, test_size)
+        if forest is not None:
+            save_figure(forest, output / f"tabpfn_f1_test_{test_size}.png", dpi)
+    pairs.to_csv(
+        output / "pairwise_f1.csv", index=False
+    )
     curve_summaries = []
     for test_size, group in comparison.groupby("test_size"):
         if group["label_fraction"].nunique() > 1:
@@ -570,10 +393,8 @@ def analyse_run(run_dir: Path, output: Path | None = None, dpi: int = 160) -> No
                     max_label_fraction=budgets[-1],
                 )
             )
-            label_curve(
-                group,
-                aulc,
-                test_size,
+            save_figure(
+                label_curve(group, aulc, test_size),
                 output / f"label_curve_test_{test_size}.png",
                 dpi,
             )
@@ -592,7 +413,7 @@ def main(default_output: Path | None = None) -> None:
         default=default_output,
         help=f"Defaults to {default_output or 'the run directory'}",
     )
-    parser.add_argument("--dpi", type=int, default=160)
+    parser.add_argument("--dpi", type=int, default=300)
     args = parser.parse_args()
     try:
         analyse_run(args.run_dir, args.output, args.dpi)
